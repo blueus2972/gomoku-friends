@@ -226,6 +226,7 @@ input:focus{border-color:#4bafeb}
 .history-tabs button.selected{background:#493729;color:#fff}
 .history-list{display:flex;flex-direction:column;gap:10px}
 .match-item{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff8ec;border:1.5px solid #efe3d0;border-radius:18px;padding:14px 16px;flex-wrap:wrap}
+.match-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .match-main{display:flex;flex-direction:column;gap:5px;flex:1;min-width:210px}
 .match-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mode-pill{font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:#eee2ce;color:#5f4a37}

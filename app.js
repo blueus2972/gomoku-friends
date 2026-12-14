@@ -18,6 +18,7 @@ import {
   teacherChangePin,
   teacherCloseRoom,
   teacherCloseAllRooms,
+  teacherDeleteMatch,
   ensureLobbySubscription,
   updateLobbyPresence,
   unsubscribeLobby,
@@ -922,17 +923,25 @@ function rules() {
 }
 
 // ===== Teacher Controls =====
-function openTeacherLoginDialog() {
+let afterTeacherLoginAction = null;
+
+function openTeacherLoginDialog(onSuccess = null, subtitle = '온라인 대국장을 열거나 관리하려면 교사 비밀번호를 입력해 주세요.') {
+  afterTeacherLoginAction = typeof onSuccess === 'function' ? onSuccess : null;
   dialog(
     '👩‍🏫 교사 인증',
-    `<p>온라인 대국장을 열거나 관리하려면 교사 비밀번호를 입력해 주세요.</p>
+    `<p>${escapeHtml(subtitle)}</p>
      <div class="pin-form">
        <label for="teacherPinInput">교사 비밀번호</label>
        <input id="teacherPinInput" type="password" inputmode="numeric" maxlength="20" placeholder="비밀번호 입력" autocomplete="current-password">
        <p id="teacherPinError" class="pin-error"></p>
      </div>`,
     [
-      ['취소', () => {}],
+      [
+        '취소',
+        () => {
+          afterTeacherLoginAction = null;
+        },
+      ],
       [
         '확인',
         () => {
@@ -973,11 +982,16 @@ async function submitTeacherLogin() {
       isTeacher = true;
       teacherVisible = false;
       if (res.settings) onlineSettings = res.settings;
+      const nextAction = afterTeacherLoginAction;
+      afterTeacherLoginAction = null;
       $('dialog').close();
-      renderLobbyAccess();
-      await syncPresenceState();
-      await refreshActiveMatches();
-      $('teacherStatusMsg').textContent = '교사 관리 모드가 켜졌어요. (기본: 학생 명단에서 숨김)';
+      if (screen === 'lobby') {
+        renderLobbyAccess();
+        await syncPresenceState();
+        await refreshActiveMatches();
+        $('teacherStatusMsg').textContent = '교사 관리 모드가 켜졌어요. (기본: 학생 명단에서 숨김)';
+      }
+      if (nextAction) await nextAction();
     } else {
       errEl.textContent = res?.error || '교사 비밀번호가 올바르지 않아요.';
       inp.select();
@@ -1848,6 +1862,9 @@ async function openHistory(tab = historyTab) {
   if (onlineRoom) await cleanupRoomLocalState();
   show('history');
   updateHistoryTabs();
+  try {
+    isTeacher = await checkTeacherSession();
+  } catch {}
   await loadHistory();
 }
 
@@ -1953,15 +1970,70 @@ function renderHistoryContent() {
 
     main.append(top, players, meta);
 
+    const actions = document.createElement('div');
+    actions.className = 'match-actions';
+
     const btn = document.createElement('button');
     btn.className = 'blue small-btn';
     btn.textContent = '▶ 기보 보기';
     btn.onclick = () => startReplay(m);
 
-    item.append(main, btn);
+    const delBtn = document.createElement('button');
+    delBtn.className = 'danger small-btn';
+    delBtn.textContent = '🗑️ 삭제';
+    delBtn.onclick = () => handleDeleteMatch(m);
+
+    actions.append(btn, delBtn);
+    item.append(main, actions);
     list.append(item);
   }
   box.replaceChildren(list);
+}
+
+function handleDeleteMatch(match) {
+  if (!isTeacher) {
+    openTeacherLoginDialog(
+      () => confirmDeleteMatch(match),
+      '대국 기록을 삭제하려면 교사 비밀번호를 입력해 주세요.'
+    );
+    return;
+  }
+  confirmDeleteMatch(match);
+}
+
+function confirmDeleteMatch(match) {
+  dialog(
+    '대국 기록을 삭제할까요?',
+    `<p><b>⚫ ${escapeHtml(match.black_name)} vs ⚪ ${escapeHtml(match.white_name)}</b> (${match.move_count}수)<br>삭제한 기록은 복구할 수 없으며 랭킹에서도 제외돼요.</p>`,
+    [
+      ['취소', () => {}],
+      [
+        '삭제하기',
+        async () => {
+          try {
+            const res = await teacherDeleteMatch(match.id);
+            if (res?.ok) {
+              historyCache = historyCache.filter((item) => item.id !== match.id);
+              renderHistoryContent();
+            } else {
+              if (res?.error?.includes('인증') || res?.error?.includes('만료') || res?.error?.includes('로그인')) {
+                isTeacher = false;
+                openTeacherLoginDialog(
+                  () => confirmDeleteMatch(match),
+                  '교사 인증이 만료되었어요. 비밀번호를 다시 입력해 주세요.'
+                );
+              } else {
+                dialog('삭제 실패', `<p>${escapeHtml(res?.error || '기록을 삭제하지 못했어요.')}</p>`);
+              }
+            }
+          } catch (err) {
+            console.error(err);
+            dialog('삭제 실패', '<p>네트워크 오류로 기록을 삭제하지 못했어요.</p>');
+          }
+        },
+      ],
+    ]
+  );
 }
 
 function startReplay(match) {

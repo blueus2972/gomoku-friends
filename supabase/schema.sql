@@ -290,3 +290,6 @@ alter table public.gomoku_invites enable row level security;
 grant select, insert, update on public.gomoku_invites to anon, authenticated;
 alter table public.gomoku_invites replica identity full;
 -- See migration add_gomoku_invites_and_arena for RLS policies, indexes, and gomoku_accept_invite RPC.
+
+-- Teacher-authenticated single match deletion RPC
+-- See migration add_gomoku_delete_match_rpc: public.gomoku_teacher_delete_match(p_token text, p_match_id bigint)

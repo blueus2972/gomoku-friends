@@ -192,6 +192,19 @@ export async function teacherCloseAllRooms() {
   return data || { ok: false };
 }
 
+export async function teacherDeleteMatch(matchId) {
+  const token = getTeacherToken();
+  if (!token) return { ok: false, error: '교사 로그인이 필요해요.' };
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_delete_match', {
+    p_token: token,
+    p_match_id: Number(matchId),
+  });
+  if (error) throw error;
+  if (!data?.ok && (data?.error?.includes('만료') || data?.error?.includes('인증'))) setTeacherToken('');
+  return data || { ok: false, error: '기록을 삭제하지 못했어요.' };
+}
+
 // ===== Presence & Arena Lobby =====
 function collapsePresence(state) {
   const byId = new Map();
