@@ -10,6 +10,7 @@ import {
   computeLeaderboard,
   buildRematchState,
   formatRelativeTime,
+  filterVisibleRoster,
 } from './online-helpers.js';
 
 test('room code generation and normalization avoid ambiguous characters', () => {
@@ -89,4 +90,18 @@ test('formatRelativeTime formats recent timestamps in Korean', () => {
   assert.equal(formatRelativeTime('2026-12-14T11:59:30Z', now), '방금 전');
   assert.equal(formatRelativeTime('2026-12-14T11:45:00Z', now), '15분 전');
   assert.equal(formatRelativeTime('2026-12-14T09:00:00Z', now), '3시간 전');
+});
+
+test('filterVisibleRoster hides invisible teachers while keeping visible teachers and students', () => {
+  const roster = [
+    { player_id: 't1', name: '선생님', role: 'teacher', state: 'lobby', hidden: true },
+    { player_id: 't2', name: '담임쌤', role: 'teacher', state: 'lobby', hidden: false },
+    { player_id: 's1', name: '지민', role: 'student', state: 'lobby', hidden: false },
+    { player_id: 't3', name: '선생님2', role: 'teacher', state: 'playing', hidden: true },
+  ];
+  const visible = filterVisibleRoster(roster);
+  assert.deepEqual(
+    visible.map((x) => x.player_id),
+    ['t2', 's1', 't3']
+  );
 });

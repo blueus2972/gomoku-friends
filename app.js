@@ -5,6 +5,7 @@ import {
   rebuildBoard,
   computeLeaderboard,
   formatRelativeTime,
+  filterVisibleRoster,
 } from './online-helpers.js';
 import {
   getPlayerProfile,
@@ -69,6 +70,7 @@ let onlineSettings = {
   pin_changed: true,
 };
 let isTeacher = false;
+let teacherVisible = false; // Default hidden from students until teacher opts in
 let lobbyFriends = [];
 let activeMatches = [];
 let pendingInvites = [];
@@ -964,12 +966,13 @@ async function submitTeacherLogin() {
     const res = await teacherLogin(pin);
     if (res?.ok) {
       isTeacher = true;
+      teacherVisible = false;
       if (res.settings) onlineSettings = res.settings;
       $('dialog').close();
       renderLobbyAccess();
       await syncPresenceState();
       await refreshActiveMatches();
-      $('teacherStatusMsg').textContent = '교사 관리 모드가 켜졌어요.';
+      $('teacherStatusMsg').textContent = '교사 관리 모드가 켜졌어요. (기본: 학생 명단에서 숨김)';
     } else {
       errEl.textContent = res?.error || '교사 비밀번호가 올바르지 않아요.';
       inp.select();
@@ -1111,6 +1114,31 @@ function handleTeacherCloseAllRooms() {
   );
 }
 
+async function handleToggleTeacherVisible() {
+  if (!isTeacher) return;
+  teacherVisible = !teacherVisible;
+  if (teacherVisible) {
+    if (!profile.name) {
+      profile = savePlayerNickname('선생님');
+      if ($('nicknameInput')) $('nicknameInput').value = profile.name;
+    }
+    $('teacherStatusMsg').textContent = `🙋 이제 학생 명단에 '${profile.name}' 이름이 표시돼요. 대국을 신청하거나 받을 수 있어요!`;
+  } else {
+    // Cancel any pending outgoing invites when hiding again
+    const myOutgoing = pendingInvites.filter((x) => x.status === 'pending' && x.from_player_id === profile.id);
+    for (const inv of myOutgoing) {
+      try {
+        await cancelMatchInvite(inv.id);
+      } catch {}
+    }
+    pendingInvites = pendingInvites.filter((x) => x.from_player_id !== profile.id);
+    renderInviteAlerts();
+    $('teacherStatusMsg').textContent = '🙈 학생 명단에서 교사 이름을 숨겼어요.';
+  }
+  await syncPresenceState();
+  renderLobbyAccess();
+}
+
 // ===== Online Arena Lobby =====
 async function syncPresenceState() {
   const isPlayingOnline = screen === 'game' && mode === 'online' && onlineRoom && onlineRole.color > 0;
@@ -1124,6 +1152,7 @@ async function syncPresenceState() {
     playerName: profile.name || '',
     role: isTeacher ? 'teacher' : 'student',
     state: isPlayingOnline ? 'playing' : 'lobby',
+    hidden: Boolean(isTeacher && !teacherVisible),
     opponentName: oppName,
     roomCode: isPlayingOnline ? onlineRoom.room_code : null,
   });
@@ -1146,6 +1175,12 @@ function renderLobbyAccess() {
       : '🔒 현재 대국장이 닫혀 있어요 (학생 입장 불가)';
     $('toggleOnlineBtn').textContent = enabled ? '🔒 대국장 닫기' : '🔓 대국장 열기';
     $('toggleOnlineBtn').className = (enabled ? 'danger' : 'green') + ' small-btn';
+
+    $('teacherVisibleDesc').textContent = teacherVisible
+      ? '🙋 현재 학생 명단에 표시되고 있어요 (대국 신청·수락 가능)'
+      : '🙈 현재 학생들에게 숨겨져 있어요 (관리·관전 모드)';
+    $('toggleTeacherVisibleBtn').textContent = teacherVisible ? '🙈 학생에게 숨기기' : '🙋 학생에게 보이기';
+    $('toggleTeacherVisibleBtn').className = (teacherVisible ? 'taupe' : 'blue') + ' small-btn';
   }
 
   const closedForStudent = !onlineSettings.online_enabled && !isTeacher;
@@ -1164,6 +1199,12 @@ function renderLobbyAccess() {
 function renderNickStatus() {
   const box = $('nickStatusBox');
   if (!box) return;
+  if (isTeacher && !teacherVisible) {
+    box.className = 'nick-status-box';
+    box.innerHTML =
+      '🙈 현재 <b>학생 명단에서 숨김</b> 상태예요.<br>학생과 직접 대국하려면 위에서 <b>🙋 학생에게 보이기</b>를 켜 주세요!';
+    return;
+  }
   if (profile.name) {
     box.className = 'nick-status-box ready';
     box.innerHTML = `✅ <b>${escapeHtml(profile.name)}</b> 이름으로 대기 중이에요.<br>원하는 친구의 <b>대국 신청</b> 버튼을 눌러 시작하세요!`;
@@ -1209,6 +1250,7 @@ async function openLobby(noticeMsg = '') {
         playerName: profile.name || '',
         role: isTeacher ? 'teacher' : 'student',
         state: 'lobby',
+        hidden: Boolean(isTeacher && !teacherVisible),
       },
       {
         onPresence: (friends) => {
@@ -1305,6 +1347,7 @@ async function handleIncomingInviteEvent(evt) {
 
   // If an incoming invite was sent to me -> play chime & show banner!
   if (inv.status === 'pending' && inv.to_player_id === profile.id) {
+    if (isTeacher && !teacherVisible) return;
     const alreadyHad = pendingInvites.some((x) => x.id === inv.id);
     if (!alreadyHad) {
       pendingInvites = [inv, ...pendingInvites];
@@ -1429,6 +1472,7 @@ function buildEffectiveRoster() {
       name: f.name || active?.name || '',
       role: f.role || 'student',
       state: playing ? 'playing' : 'lobby',
+      hidden: Boolean(f.hidden),
       opponent_name: active?.opponentName || f.opponent_name || null,
       room_code: active?.roomCode || f.room_code || null,
     });
@@ -1442,26 +1486,29 @@ function buildEffectiveRoster() {
         name: info.name || '참가자',
         role: 'student',
         state: 'playing',
+        hidden: false,
         opponent_name: info.opponentName,
         room_code: info.roomCode,
       });
     }
   }
 
-  // Always include self if connected
+  // Always include self if connected (hidden teachers will be filtered out by filterVisibleRoster)
   if (!byId.has(profile.id)) {
     byId.set(profile.id, {
       player_id: profile.id,
       name: profile.name || '',
       role: isTeacher ? 'teacher' : 'student',
       state: 'lobby',
+      hidden: Boolean(isTeacher && !teacherVisible),
       opponent_name: null,
       room_code: null,
     });
+  } else {
+    byId.get(profile.id).hidden = Boolean(isTeacher && !teacherVisible);
   }
 
-  return [...byId.values()].sort((a, b) => {
-    // Keep self near top or sort cleanly: waiting first, then playing, then unnamed
+  return filterVisibleRoster([...byId.values()]).sort((a, b) => {
     const rank = (x) => (!x.name ? 2 : x.state === 'playing' ? 1 : 0);
     return rank(a) - rank(b) || (a.name || '').localeCompare(b.name || '', 'ko');
   });
@@ -1576,9 +1623,10 @@ function renderRoster() {
         btnRow.append(waitBtn);
       } else {
         const reqBtn = document.createElement('button');
-        reqBtn.className = 'green tiny-btn';
-        reqBtn.textContent = '⚔️ 대국 신청';
-        reqBtn.disabled = !hasName || !onlineSettings.online_enabled;
+        const hiddenTeacher = isTeacher && !teacherVisible;
+        reqBtn.className = (hiddenTeacher ? 'taupe' : 'green') + ' tiny-btn';
+        reqBtn.textContent = hiddenTeacher ? '🙈 보이기 켜고 신청' : '⚔️ 대국 신청';
+        reqBtn.disabled = !hasName || !onlineSettings.online_enabled || hiddenTeacher;
         reqBtn.onclick = () => handleSendInvite(p, reqBtn);
         btnRow.append(reqBtn);
       }
@@ -1642,6 +1690,10 @@ function renderActiveMatches() {
 }
 
 async function handleSendInvite(targetPlayer, btn) {
+  if (isTeacher && !teacherVisible) {
+    $('lobbyMessage').textContent = '대국을 신청하려면 먼저 교사 관리에서 [🙋 학생에게 보이기]를 켜 주세요!';
+    return;
+  }
   const myName = sanitizeNickname($('nicknameInput').value) || profile.name;
   if (!myName) {
     $('lobbyMessage').textContent = '먼저 내 이름을 입력하고 저장해 주세요!';
@@ -1957,11 +2009,13 @@ $('teacherAuthBtn').onclick = () => {
 $('teacherLogoutBtn').onclick = async () => {
   await teacherLogout();
   isTeacher = false;
+  teacherVisible = false;
   renderLobbyAccess();
   await syncPresenceState();
 };
 $('teacherChangePinBtn').onclick = openTeacherChangePinDialog;
 $('toggleOnlineBtn').onclick = handleToggleOnlineEnabled;
+$('toggleTeacherVisibleBtn').onclick = handleToggleTeacherVisible;
 $('teacherCloseAllBtn').onclick = handleTeacherCloseAllRooms;
 
 // Nickname save

@@ -216,7 +216,15 @@ export function isLobbyConnected() {
 }
 
 export async function ensureLobbySubscription(
-  { playerId, playerName, role = 'student', state = 'lobby', opponentName = null, roomCode = null },
+  {
+    playerId,
+    playerName,
+    role = 'student',
+    state = 'lobby',
+    hidden = false,
+    opponentName = null,
+    roomCode = null,
+  },
   callbacks = {}
 ) {
   lobbyCallbacks = callbacks;
@@ -225,6 +233,7 @@ export async function ensureLobbySubscription(
     name: sanitizeNickname(playerName),
     role,
     state,
+    hidden: Boolean(hidden),
     opponent_name: opponentName,
     room_code: roomCode,
     ts: Date.now(),
@@ -298,6 +307,7 @@ export async function updateLobbyPresence({
   playerName,
   role = 'student',
   state = 'lobby',
+  hidden = false,
   opponentName = null,
   roomCode = null,
 }) {
@@ -306,6 +316,7 @@ export async function updateLobbyPresence({
     name: sanitizeNickname(playerName),
     role,
     state,
+    hidden: Boolean(hidden),
     opponent_name: opponentName,
     room_code: roomCode,
     ts: Date.now(),

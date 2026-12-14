@@ -127,3 +127,12 @@ export function formatRelativeTime(isoString, nowMs = Date.now()) {
   const d = new Date(ts);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
+
+export function filterVisibleRoster(entries = []) {
+  return entries.filter((item) => {
+    if (!item) return false;
+    // Hidden teachers stay invisible in the roster unless actively playing a match
+    if (item.hidden && item.state !== 'playing') return false;
+    return true;
+  });
+}
