@@ -302,24 +302,29 @@ function render() {
   cells.forEach((b, i) => {
     const v = board[i];
     const bad = !v && canShowForbidden && forbidden(board, i, turn);
-    b.className =
-      'cell' +
-      (lastMoveIndex === i ? ' last' : '') +
-      (showWinning && winning.includes(i) ? ' winning' : '');
-    b.replaceChildren();
-    if (v) {
-      const s = document.createElement('span');
-      s.className = 'stone ' + (v === 1 ? 'black' : 'white');
-      b.append(s);
-    } else if (bad) {
-      const s = document.createElement('span');
-      s.className = 'cross';
-      s.textContent = '×';
-      b.append(s);
-    } else if ([3, 7, 11].includes(i % 15) && [3, 7, 11].includes(Math.floor(i / 15))) {
-      const s = document.createElement('span');
-      s.className = 'star';
-      b.append(s);
+    const isStar = !v && !bad && [3, 7, 11].includes(i % 15) && [3, 7, 11].includes(Math.floor(i / 15));
+    const visual = v ? `stone:${v}` : bad ? 'cross' : isStar ? 'star' : 'empty';
+
+    b.classList.toggle('last', lastMoveIndex === i);
+    b.classList.toggle('winning', showWinning && winning.includes(i));
+
+    if (b.dataset.visual !== visual) {
+      b.dataset.visual = visual;
+      b.replaceChildren();
+      if (v) {
+        const s = document.createElement('span');
+        s.className = 'stone ' + (v === 1 ? 'black' : 'white');
+        b.append(s);
+      } else if (bad) {
+        const s = document.createElement('span');
+        s.className = 'cross';
+        s.textContent = '×';
+        b.append(s);
+      } else if (isStar) {
+        const s = document.createElement('span');
+        s.className = 'star';
+        b.append(s);
+      }
     }
     b.setAttribute(
       'aria-label',
