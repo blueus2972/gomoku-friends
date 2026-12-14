@@ -118,6 +118,45 @@ input:focus{border-color:#4bafeb}
 .pin-form{display:flex;flex-direction:column;gap:10px;margin-top:8px}
 .pin-form label{font-size:13px;font-weight:800;color:#7c6550}
 .pin-error{color:#c94242;font-size:13px;font-weight:800;min-height:20px;margin:4px 0 0}
+
+/* Classroom Arena Roster & Match Invites */
+.arena-control-row{display:flex;gap:10px;align-items:center;margin:12px 0 14px;flex-wrap:wrap}
+.arena-control-row input{flex:1;min-width:200px}
+.teacher-msg{min-height:18px;font-size:13px;font-weight:800;color:#5e35b1;margin:8px 0 0}
+
+.nick-bar-card{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;align-items:center;margin-bottom:16px}
+.nick-status-box{background:#fff6e4;border:1.5px dashed #e7c996;border-radius:16px;padding:14px 16px;font-size:13px;line-height:1.6;color:#785d42}
+.nick-status-box.ready{background:#eaf9f2;border-style:solid;border-color:#a8e1c8;color:#1d6d4f}
+
+.invite-alerts{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.invite-card{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:16px 20px;border-radius:20px;border:2px solid #f0c26b;background:linear-gradient(90deg,#fff7e2,#fffdf7);box-shadow:0 8px 18px #b77b1d1a;flex-wrap:wrap;animation:place .2s ease-out}
+.invite-card.outgoing{border-color:#98d4f5;background:linear-gradient(90deg,#eef8ff,#fffdf7);box-shadow:0 6px 14px #2a7cb514}
+.invite-text{font-size:15px;font-weight:800;color:#493729}
+.invite-sub{font-size:12px;color:#8c745e;margin-top:3px;font-weight:normal}
+.invite-actions{display:flex;gap:8px;align-items:center}
+
+.roster-card{margin-bottom:18px}
+.roster-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.roster-header h3{margin:0}
+.roster-counts{font-size:13px;color:#8c7560;margin-top:4px;font-weight:bold}
+.roster-filters{display:inline-flex;gap:6px;background:#f2e7d5;padding:5px;border-radius:16px}
+.roster-filters button{background:transparent;color:#856f59;box-shadow:none!important;padding:7px 12px!important;font-size:13px;border-radius:12px!important}
+.roster-filters button.selected{background:#fff;color:#493729}
+
+.roster-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.roster-item{display:flex;flex-direction:column;justify-content:space-between;gap:10px;background:#fffaf0;border:2px solid #efe3d0;border-radius:18px;padding:14px 15px;transition:border-color .15s}
+.roster-item.me{background:#f1fbf6;border-color:#9ddcc0}
+.roster-item.playing{background:#fff5ea;border-color:#f2d2ad}
+.roster-item-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.roster-name{font-size:16px;font-weight:900;color:#493729;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.roster-state{font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;flex-shrink:0}
+.roster-state.waiting{background:#e4f7ef;color:#1b7a58}
+.roster-state.playing{background:#ffe9ce;color:#be6315}
+.roster-state.unnamed{background:#efe7dc;color:#8d7864}
+.roster-sub{font-size:12px;color:#8d7660;min-height:16px}
+.roster-btn-row{display:flex;gap:6px;align-items:center}
+.roster-btn-row button{flex:1}
+.roster-btn-row button.watch-btn{flex:0 0 auto}
 .room-code-mini{font-family:monospace;font-size:13px;font-weight:800;background:#efe4d2;color:#5b4533;padding:2px 8px;border-radius:8px}
 .room-item-title{font-size:16px;font-weight:800;color:#493729}
 .room-item-meta{font-size:12px;color:#937b64}
@@ -224,7 +263,7 @@ dialog ol{padding-left:20px}
   .badge{font-size:15px}
 }
 @media(max-width:760px){
-  .lobby-strip,.lobby-grid,.teacher-controls-grid{grid-template-columns:1fr}
+  .lobby-strip,.lobby-grid,.teacher-controls-grid,.nick-bar-card{grid-template-columns:1fr}
   .game{display:flex;flex-direction:column;padding:65px 15px 25px;gap:20px}
   .boardwrap{width:min(100%,560px)}
   .boardrim{padding:13px;border-radius:16px}

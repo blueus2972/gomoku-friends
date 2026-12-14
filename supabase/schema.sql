@@ -261,3 +261,32 @@ begin
     alter publication supabase_realtime add table public.gomoku_settings;
   end if;
 end $$;
+
+-- =====================================================================
+-- Classroom arena title and 1:1 match invites
+-- =====================================================================
+
+alter table public.gomoku_settings
+  add column if not exists arena_title text not null default '우리 반 오목 대국장';
+
+alter table public.gomoku_rooms
+  add column if not exists closed_by_name text;
+
+create table if not exists public.gomoku_invites (
+  id bigint generated always as identity primary key,
+  from_player_id text not null check (char_length(from_player_id) between 8 and 64),
+  from_name text not null check (char_length(from_name) between 1 and 24),
+  to_player_id text not null check (char_length(to_player_id) between 8 and 64),
+  to_name text not null check (char_length(to_name) between 1 and 24),
+  status text not null default 'pending'
+    check (status in ('pending', 'accepted', 'declined', 'cancelled', 'expired')),
+  room_code text check (room_code is null or char_length(room_code) between 4 and 12),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (from_player_id <> to_player_id)
+);
+
+alter table public.gomoku_invites enable row level security;
+grant select, insert, update on public.gomoku_invites to anon, authenticated;
+alter table public.gomoku_invites replica identity full;
+-- See migration add_gomoku_invites_and_arena for RLS policies, indexes, and gomoku_accept_invite RPC.
