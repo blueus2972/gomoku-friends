@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  generateRoomCode,
+  normalizeRoomCode,
+  sanitizeNickname,
+  sanitizeRoomTitle,
+  getPlayerRole,
+  rebuildBoard,
+  computeLeaderboard,
+  buildRematchState,
+  formatRelativeTime,
+} from './online-helpers.js';
+
+test('room code generation and normalization avoid ambiguous characters', () => {
+  const code = generateRoomCode(6, () => 0);
+  assert.equal(code.length, 6);
+  assert.match(code, /^[A-Z2-9]{6}$/);
+  assert.equal(normalizeRoomCode(' a3-k9 m2! '), 'A3K9M2');
+});
+
+test('nickname and room title sanitization trims whitespace and enforces max lengths', () => {
+  assert.equal(sanitizeNickname('  민수   친구  '), '민수 친구');
+  assert.equal(sanitizeNickname('가'.repeat(30)).length, 20);
+  assert.equal(sanitizeRoomTitle('  점심   오목  '), '점심 오목');
+  assert.equal(sanitizeRoomTitle('나'.repeat(50)).length, 36);
+});
+
+test('getPlayerRole identifies black, white, and spectator accurately', () => {
+  const room = { black_player_id: 'p-black-1', white_player_id: 'p-white-2' };
+  assert.deepEqual(getPlayerRole(room, 'p-black-1'), { color: 1, role: 'black' });
+  assert.deepEqual(getPlayerRole(room, 'p-white-2'), { color: 2, role: 'white' });
+  assert.deepEqual(getPlayerRole(room, 'p-other-3'), { color: 0, role: 'spectator' });
+});
+
+test('rebuildBoard replays moves up to a given step safely', () => {
+  const moves = [
+    { i: 112, c: 1 },
+    { i: 113, c: 2 },
+    { i: 127, c: 1 },
+  ];
+  const step2 = rebuildBoard(moves, 2);
+  assert.equal(step2[112], 1);
+  assert.equal(step2[113], 2);
+  assert.equal(step2[127], 0);
+  const full = rebuildBoard(moves);
+  assert.equal(full[127], 1);
+});
+
+test('computeLeaderboard aggregates online wins, losses, draws, and win rate', () => {
+  const matches = [
+    { mode: 'online', black_name: '지민', white_name: '민수', winner: 1 },
+    { mode: 'online', black_name: '민수', white_name: '지민', winner: 2 },
+    { mode: 'online', black_name: '지민', white_name: '서연', winner: 0 },
+    { mode: 'ai', black_name: '민수', white_name: '컴퓨터 (초급)', winner: 1 },
+  ];
+  const board = computeLeaderboard(matches);
+  assert.equal(board[0].name, '지민');
+  assert.equal(board[0].wins, 2);
+  assert.equal(board[0].draws, 1);
+  assert.equal(board[0].games, 3);
+  assert.equal(board[0].winRate, 67);
+  assert.equal(board.find((r) => r.name === '컴퓨터 (초급)'), undefined);
+});
+
+test('buildRematchState swaps colors and preserves player win counts', () => {
+  const next = buildRematchState({
+    black_player_id: 'p1',
+    black_name: '지민',
+    white_player_id: 'p2',
+    white_name: '민수',
+    black_wins: 2,
+    white_wins: 1,
+    round_no: 3,
+  });
+  assert.equal(next.black_player_id, 'p2');
+  assert.equal(next.black_name, '민수');
+  assert.equal(next.white_player_id, 'p1');
+  assert.equal(next.white_name, '지민');
+  assert.equal(next.black_wins, 1);
+  assert.equal(next.white_wins, 2);
+  assert.equal(next.round_no, 4);
+  assert.equal(next.move_count, 0);
+  assert.deepEqual(next.moves, []);
+});
+
+test('formatRelativeTime formats recent timestamps in Korean', () => {
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  assert.equal(formatRelativeTime('2026-12-14T11:59:30Z', now), '방금 전');
+  assert.equal(formatRelativeTime('2026-12-14T11:45:00Z', now), '15분 전');
+  assert.equal(formatRelativeTime('2026-12-14T09:00:00Z', now), '3시간 전');
+});

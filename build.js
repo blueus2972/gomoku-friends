@@ -1,4 +1,18 @@
-import {mkdir,copyFile} from 'node:fs/promises';
-await mkdir('public',{recursive:true});
-for(const file of ['index.html','style.css','app.js','engine.js','friends.svg'])await copyFile(file,`public/${file}`);
-console.log('Static site built in public/');
+import { mkdir, copyFile } from 'node:fs/promises';
+
+const ASSETS = [
+  'index.html',
+  'style.css',
+  'app.js',
+  'engine.js',
+  'config.js',
+  'online-helpers.js',
+  'online.js',
+  'friends.svg',
+];
+
+await mkdir('public', { recursive: true });
+for (const file of ASSETS) {
+  await copyFile(file, `public/${file}`);
+}
+console.log(`Static site built in public/ (${ASSETS.length} files)`);
