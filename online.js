@@ -9,6 +9,7 @@ import {
 } from './online-helpers.js';
 
 const PROFILE_KEY = 'gomoku-friends-profile-v1';
+const TEACHER_TOKEN_KEY = 'gomoku-friends-teacher-token-v1';
 
 let supabasePromise = null;
 let cachedClient = null;
@@ -47,6 +48,21 @@ export function savePlayerNickname(name) {
   return next;
 }
 
+export function getTeacherToken() {
+  try {
+    return sessionStorage.getItem(TEACHER_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setTeacherToken(token) {
+  try {
+    if (token) sessionStorage.setItem(TEACHER_TOKEN_KEY, token);
+    else sessionStorage.removeItem(TEACHER_TOKEN_KEY);
+  } catch {}
+}
+
 export async function getSupabase() {
   if (cachedClient) return cachedClient;
   if (!supabasePromise) {
@@ -68,6 +84,141 @@ export async function getSupabase() {
   return supabasePromise;
 }
 
+// ===== Settings & Teacher Controls =====
+export async function fetchOnlineSettings() {
+  const sb = await getSupabase();
+  const { data, error } = await sb
+    .from('gomoku_settings')
+    .select('online_enabled,allow_student_rooms,pin_changed,updated_at')
+    .eq('id', 1)
+    .maybeSingle();
+  if (error) throw error;
+  return (
+    data || {
+      online_enabled: false,
+      allow_student_rooms: false,
+      pin_changed: false,
+      updated_at: null,
+    }
+  );
+}
+
+export async function checkTeacherSession() {
+  const token = getTeacherToken();
+  if (!token) return false;
+  try {
+    const sb = await getSupabase();
+    const { data, error } = await sb.rpc('gomoku_teacher_check_session', { p_token: token });
+    if (error || !data) {
+      setTeacherToken('');
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function teacherLogin(pin) {
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_login', { p_pin: String(pin || '').trim() });
+  if (error) throw error;
+  if (data?.ok && data?.token) {
+    setTeacherToken(data.token);
+  }
+  return data || { ok: false, error: '로그인에 실패했어요.' };
+}
+
+export async function teacherLogout() {
+  const token = getTeacherToken();
+  setTeacherToken('');
+  if (!token) return;
+  try {
+    const sb = await getSupabase();
+    await sb.rpc('gomoku_teacher_logout', { p_token: token });
+  } catch {}
+}
+
+export async function teacherUpdateSettings({ online_enabled, allow_student_rooms }) {
+  const token = getTeacherToken();
+  if (!token) return { ok: false, error: '교사 로그인이 필요해요.' };
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_update_settings', {
+    p_token: token,
+    p_online_enabled: online_enabled,
+    p_allow_student_rooms: allow_student_rooms,
+  });
+  if (error) throw error;
+  if (!data?.ok && data?.error?.includes('만료')) setTeacherToken('');
+  return data || { ok: false, error: '설정을 변경하지 못했어요.' };
+}
+
+export async function teacherChangePin({ currentPin, newPin }) {
+  const token = getTeacherToken();
+  if (!token) return { ok: false, error: '교사 로그인이 필요해요.' };
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_change_pin', {
+    p_token: token,
+    p_current_pin: String(currentPin || '').trim(),
+    p_new_pin: String(newPin || '').trim(),
+  });
+  if (error) throw error;
+  if (!data?.ok && data?.error?.includes('만료')) setTeacherToken('');
+  return data || { ok: false, error: '비밀번호를 변경하지 못했어요.' };
+}
+
+export async function teacherCreateRoom({ playerId, playerName, seatMode = 'open', title = '' }) {
+  const token = getTeacherToken();
+  if (!token) throw new Error('교사 로그인이 필요해요.');
+  const sb = await getSupabase();
+  const cleanName = sanitizeNickname(playerName) || '선생님';
+  const cleanTitle = sanitizeRoomTitle(title);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateRoomCode(6);
+    const { data, error } = await sb.rpc('gomoku_teacher_create_room', {
+      p_token: token,
+      p_room_code: code,
+      p_title: cleanTitle,
+      p_host_player_id: playerId,
+      p_host_name: cleanName,
+      p_seat_mode: seatMode,
+    });
+    if (error) throw error;
+    if (data?.ok && data?.room) {
+      return { room: data.room, settings: data.settings };
+    }
+    if (data?.code === '23505') continue;
+    if (data?.error?.includes('만료')) setTeacherToken('');
+    throw new Error(data?.error || '방을 만들지 못했어요.');
+  }
+  throw new Error('방 코드 생성에 실패했어요. 다시 시도해 주세요.');
+}
+
+export async function teacherCloseRoom(roomCode) {
+  const token = getTeacherToken();
+  if (!token) return { ok: false, error: '교사 로그인이 필요해요.' };
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_close_room', {
+    p_token: token,
+    p_room_code: normalizeRoomCode(roomCode),
+  });
+  if (error) throw error;
+  if (!data?.ok && data?.error?.includes('만료')) setTeacherToken('');
+  return data || { ok: false };
+}
+
+export async function teacherCloseAllRooms() {
+  const token = getTeacherToken();
+  if (!token) return { ok: false, error: '교사 로그인이 필요해요.' };
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('gomoku_teacher_close_all_rooms', { p_token: token });
+  if (error) throw error;
+  if (!data?.ok && data?.error?.includes('만료')) setTeacherToken('');
+  return data || { ok: false };
+}
+
+// ===== Presence & Lobby =====
 function collapsePresence(state) {
   const byId = new Map();
   for (const entries of Object.values(state || {})) {
@@ -88,7 +239,7 @@ export async function listOpenRooms() {
   const { data, error } = await sb
     .from('gomoku_rooms')
     .select(
-      'id,room_code,title,status,host_player_id,black_player_id,black_name,white_player_id,white_name,move_count,round_no,updated_at,created_at'
+      'id,room_code,title,status,host_player_id,black_player_id,black_name,white_player_id,white_name,move_count,round_no,created_by_teacher,updated_at,created_at'
     )
     .in('status', ['waiting', 'playing'])
     .gte('updated_at', since)
@@ -98,7 +249,14 @@ export async function listOpenRooms() {
   return data || [];
 }
 
-export async function subscribeLobby({ playerId, playerName, onPresence, onRoomsChange, onStatus }) {
+export async function subscribeLobby({
+  playerId,
+  playerName,
+  onPresence,
+  onRoomsChange,
+  onSettingsChange,
+  onStatus,
+}) {
   await unsubscribeLobby();
   const sb = await getSupabase();
 
@@ -115,6 +273,14 @@ export async function subscribeLobby({ playerId, playerName, onPresence, onRooms
     { event: '*', schema: 'public', table: 'gomoku_rooms' },
     () => {
       onRoomsChange?.();
+    }
+  );
+
+  channel.on(
+    'postgres_changes',
+    { event: 'UPDATE', schema: 'public', table: 'gomoku_settings' },
+    (payload) => {
+      if (payload?.new) onSettingsChange?.(payload.new);
     }
   );
 
@@ -158,7 +324,16 @@ export async function unsubscribeLobby() {
   } catch {}
 }
 
+// ===== Rooms =====
 export async function createRoom({ playerId, playerName, hostColor = 1, title = '' }) {
+  const settings = await fetchOnlineSettings();
+  if (!settings.online_enabled) {
+    throw new Error('지금은 선생님이 온라인 대국을 닫아두었어요.');
+  }
+  if (!settings.allow_student_rooms) {
+    throw new Error('지금은 선생님만 방을 만들 수 있어요. 열린 방이나 방 코드로 참가해 주세요.');
+  }
+
   const sb = await getSupabase();
   const cleanName = sanitizeNickname(playerName) || '오목친구';
   const cleanTitle = sanitizeRoomTitle(title);
@@ -178,11 +353,15 @@ export async function createRoom({ playerId, playerName, hostColor = 1, title = 
       moves: [],
       move_count: 0,
       round_no: 1,
+      created_by_teacher: false,
     };
 
     const { data, error } = await sb.from('gomoku_rooms').insert(payload).select().single();
     if (!error && data) return data;
     if (error && error.code === '23505') continue;
+    if (error && error.code === '42501') {
+      throw new Error('지금은 선생님만 방을 만들 수 있어요.');
+    }
     throw error || new Error('방을 만들지 못했어요.');
   }
   throw new Error('방 코드 생성에 실패했어요. 다시 시도해 주세요.');
@@ -198,6 +377,11 @@ export async function fetchRoomByCode(rawCode) {
 }
 
 export async function joinRoom({ roomCode, playerId, playerName }) {
+  const settings = await fetchOnlineSettings();
+  if (!settings.online_enabled) {
+    throw new Error('지금은 선생님이 온라인 대국을 닫아두었어요. 선생님이 열어주면 입장할 수 있어요.');
+  }
+
   const sb = await getSupabase();
   const code = normalizeRoomCode(roomCode);
   const cleanName = sanitizeNickname(playerName) || '오목친구';
@@ -205,7 +389,7 @@ export async function joinRoom({ roomCode, playerId, playerName }) {
   if (!room) throw new Error('방 코드를 찾을 수 없어요. 코드를 다시 확인해 주세요.');
   if (room.status === 'abandoned') throw new Error('이미 닫힌 방이에요.');
 
-  // Already a seated player? Rejoin cleanly (update nickname if changed)
+  // Already a seated player? Rejoin cleanly
   if (room.black_player_id === playerId) {
     if (room.black_name !== cleanName && room.status !== 'abandoned') {
       const { data } = await sb
@@ -233,7 +417,41 @@ export async function joinRoom({ roomCode, playerId, playerName }) {
 
   // Open seat available? Claim atomically
   if (room.status === 'waiting') {
-    if (!room.white_player_id) {
+    // Case A: Teacher-created empty student match room (both seats empty)
+    if (!room.black_player_id && !room.white_player_id) {
+      const { data, error } = await sb
+        .from('gomoku_rooms')
+        .update({
+          black_player_id: playerId,
+          black_name: cleanName,
+          status: 'waiting',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', room.id)
+        .eq('status', 'waiting')
+        .is('black_player_id', null)
+        .select()
+        .maybeSingle();
+      if (error) throw error;
+      if (data) return { room: data, role: 'black', color: 1 };
+
+      // Someone claimed black simultaneously — try claiming white!
+      const { data: d2, error: e2 } = await sb
+        .from('gomoku_rooms')
+        .update({
+          white_player_id: playerId,
+          white_name: cleanName,
+          status: 'playing',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', room.id)
+        .eq('status', 'waiting')
+        .is('white_player_id', null)
+        .select()
+        .maybeSingle();
+      if (e2) throw e2;
+      if (d2) return { room: d2, role: 'white', color: 2 };
+    } else if (!room.white_player_id) {
       const { data, error } = await sb
         .from('gomoku_rooms')
         .update({
@@ -266,18 +484,17 @@ export async function joinRoom({ roomCode, playerId, playerName }) {
       if (error) throw error;
       if (data) return { room: data, role: 'black', color: 1 };
     }
-    // Someone else grabbed the seat simultaneously — refetch and allow spectating
+
     const latest = await fetchRoomByCode(code);
     if (latest) return { room: latest, role: 'spectator', color: 0 };
   }
 
-  // Full room: join as live spectator
   return { room, role: 'spectator', color: 0 };
 }
 
 export async function subscribeRoom(
   roomCode,
-  { playerId, playerName, onRoomUpdate, onPresence, onStatus, broadcastRoomOnJoin = null }
+  { playerId, playerName, onRoomUpdate, onPresence, onSettingsChange, onStatus, broadcastRoomOnJoin = null }
 ) {
   await unsubscribeRoom();
   const sb = await getSupabase();
@@ -314,6 +531,14 @@ export async function subscribeRoom(
     }
   );
 
+  channel.on(
+    'postgres_changes',
+    { event: 'UPDATE', schema: 'public', table: 'gomoku_settings' },
+    (payload) => {
+      if (payload?.new) onSettingsChange?.(payload.new);
+    }
+  );
+
   roomChannel = channel;
   channel.subscribe(async (status) => {
     onStatus?.(status);
@@ -328,7 +553,6 @@ export async function subscribeRoom(
       if (broadcastRoomOnJoin) {
         await broadcastRoom(broadcastRoomOnJoin);
       }
-      // Reconcile state upon (re)subscription
       try {
         const latest = await fetchRoomByCode(code);
         if (latest) onRoomUpdate?.(latest);
@@ -525,7 +749,7 @@ export async function requestOnlineRematch({ room, playerId }) {
 }
 
 export async function cancelWaitingRoom({ room, playerId }) {
-  if (!room || room.status !== 'waiting' || room.host_player_id !== playerId) return;
+  if (!room || room.status !== 'waiting' || room.host_player_id !== playerId || room.created_by_teacher) return;
   try {
     const sb = await getSupabase();
     const { data } = await sb
@@ -546,8 +770,7 @@ export async function saveMatchRecord(record) {
     const blackName = sanitizeNickname(record.black_name) || '검은 돌';
     const whiteName = sanitizeNickname(record.white_name) || '흰 돌';
     const winner = record.winner === 1 || record.winner === 2 ? record.winner : 0;
-    const winnerName =
-      winner === 1 ? blackName : winner === 2 ? whiteName : '무승부';
+    const winnerName = winner === 1 ? blackName : winner === 2 ? whiteName : '무승부';
 
     const row = {
       mode: record.mode,
@@ -568,7 +791,6 @@ export async function saveMatchRecord(record) {
 
     const { data, error } = await sb.from('gomoku_matches').insert(row).select('id').maybeSingle();
     if (error) {
-      // Unique constraint on (room_code, round_no): already saved by opponent
       if (error.code === '23505') return { saved: true, duplicate: true };
       return { saved: false, error };
     }

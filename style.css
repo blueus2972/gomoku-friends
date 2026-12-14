@@ -98,6 +98,26 @@ input:focus{border-color:#4bafeb}
 .room-tag{font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px}
 .room-tag.waiting{background:#e6f8f1;color:#1b7a58}
 .room-tag.playing{background:#fff0dc;color:#be6c1d}
+.room-tag.teacher{background:#efe5ff;color:#653cb6}
+.room-item-actions{display:flex;gap:8px;align-items:center}
+
+/* Teacher panel & gating */
+.teacher-panel{background:linear-gradient(180deg,#faf4ff,#fffdfa);border-color:#d9c4f7;margin-bottom:18px}
+.teacher-badge{display:inline-block;background:#efe5ff;color:#5e35b1;font-size:12px;font-weight:800;padding:4px 10px;border-radius:999px}
+.teacher-top-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.teacher-controls-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0 14px}
+.toggle-box{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1.5px solid #eadff7;border-radius:18px;padding:14px 16px;flex-wrap:wrap}
+.toggle-title{font-size:15px;font-weight:800;color:#493729}
+.toggle-desc{font-size:12px;color:#8b7562;margin-top:3px}
+.teacher-quick-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed #e6d7f5}
+.closed-banner{text-align:center;padding:34px 24px;margin-bottom:18px;background:#fffbf2;border-color:#f0d8b2}
+.closed-icon{font-size:48px;margin-bottom:8px}
+.closed-banner h3{margin:0 0 10px;font-size:23px}
+.closed-banner p{margin:0;font-size:14px;line-height:1.8;color:#7f6752}
+.locked-note{background:#faf2e4;border:1.5px dashed #dec9aa;border-radius:16px;padding:18px 16px;font-size:14px;line-height:1.7;color:#7a634d;text-align:center}
+.pin-form{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.pin-form label{font-size:13px;font-weight:800;color:#7c6550}
+.pin-error{color:#c94242;font-size:13px;font-weight:800;min-height:20px;margin:4px 0 0}
 .room-code-mini{font-family:monospace;font-size:13px;font-weight:800;background:#efe4d2;color:#5b4533;padding:2px 8px;border-radius:8px}
 .room-item-title{font-size:16px;font-weight:800;color:#493729}
 .room-item-meta{font-size:12px;color:#937b64}
@@ -204,7 +224,7 @@ dialog ol{padding-left:20px}
   .badge{font-size:15px}
 }
 @media(max-width:760px){
-  .lobby-strip,.lobby-grid{grid-template-columns:1fr}
+  .lobby-strip,.lobby-grid,.teacher-controls-grid{grid-template-columns:1fr}
   .game{display:flex;flex-direction:column;padding:65px 15px 25px;gap:20px}
   .boardwrap{width:min(100%,560px)}
   .boardrim{padding:13px;border-radius:16px}

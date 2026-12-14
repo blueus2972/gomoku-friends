@@ -56,6 +56,7 @@
       <button class="back taupe" data-home>← 처음으로</button>
       <div class="topbar-right">
         <span id="lobbyStatus" class="status-pill">🟡 연결 중…</span>
+        <button id="teacherAuthBtn" class="purple small-btn">👩‍🏫 교사 관리</button>
         <button id="lobbyHistoryBtn" class="gold small-btn">🏆 대국 기록</button>
       </div>
     </div>
@@ -63,61 +64,120 @@
     <div class="lobby-head">
       <span class="eyebrow">실시간 온라인 대국</span>
       <h2>친구와 온라인 한판!</h2>
-      <p>닉네임만 적고 방을 만들거나, 열린 방·초대 코드로 바로 들어가요.</p>
+      <p id="lobbySubtitle">닉네임만 적고 열린 방이나 초대 코드로 바로 들어가요.</p>
     </div>
 
-    <!-- 내 닉네임 + 접속 중인 친구들 -->
-    <div class="lobby-strip">
-      <div class="card nick-card">
-        <label for="nicknameInput" class="card-label">내 닉네임</label>
-        <div class="input-row">
-          <input id="nicknameInput" type="text" maxlength="20" placeholder="닉네임 입력 (예: 지민)" autocomplete="nickname">
-          <button id="saveNickBtn" class="blue small-btn">저장</button>
-        </div>
-        <small id="nickHint" class="hint-text">대국 기록과 랭킹에 이 이름이 표시돼요.</small>
-      </div>
-
-      <div class="card presence-card">
-        <div class="card-head-row">
-          <span class="card-label">지금 접속 중인 친구</span>
-          <strong id="onlineCount" class="count-badge">0명</strong>
-        </div>
-        <div id="onlineFriendsList" class="presence-list">
-          <span class="muted">접속 상태를 불러오는 중…</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 방 만들기 / 코드로 입장 -->
-    <div class="lobby-grid">
-      <div class="card">
-        <h3>✨ 새 방 만들기</h3>
-        <input id="roomTitleInput" type="text" maxlength="36" placeholder="방 이름 (선택, 예: 점심시간 한판!)">
-        <div class="seg seg-compact">
-          <button id="onlineHostBlack" class="selected" aria-pressed="true">⚫ 내가 먼저</button>
-          <button id="onlineHostWhite" aria-pressed="false">⚪ 친구가 먼저</button>
-        </div>
-        <button id="createRoomBtn" class="green full-btn">방 만들고 초대하기</button>
-      </div>
-
-      <div class="card">
-        <h3>🚪 방 코드로 들어가기</h3>
-        <p class="card-desc">친구에게 받은 6자리 코드를 입력하면 바로 연결돼요.</p>
-        <input id="roomCodeInput" class="code-input" type="text" maxlength="12" placeholder="예: A3K9M2" autocomplete="off">
-        <button id="joinCodeBtn" class="pink full-btn">코드로 입장하기</button>
-      </div>
-    </div>
-
-    <p id="lobbyMessage" class="lobby-message" role="status" aria-live="polite"></p>
-
-    <!-- 열린 방 목록 -->
-    <div class="card rooms-card">
+    <!-- 교사 제어 패널 (교사 인증 시 표시) -->
+    <div id="teacherPanel" class="card teacher-panel" hidden>
       <div class="card-head-row">
-        <h3>🏠 열린 방 목록</h3>
-        <button id="refreshRoomsBtn" class="taupe small-btn">↻ 새로고침</button>
+        <div>
+          <span class="teacher-badge">👩‍🏫 교사 관리 모드</span>
+          <h3 style="margin-top:6px">온라인 대국 제어</h3>
+        </div>
+        <div class="teacher-top-actions">
+          <button id="teacherChangePinBtn" class="taupe tiny-btn">🔑 비밀번호 변경</button>
+          <button id="teacherLogoutBtn" class="taupe tiny-btn">로그아웃</button>
+        </div>
       </div>
-      <div id="openRoomsList" class="rooms-list">
-        <p class="muted">열린 방을 불러오는 중…</p>
+
+      <div class="teacher-controls-grid">
+        <div class="toggle-box">
+          <div>
+            <div class="toggle-title">온라인 대국 개방</div>
+            <div id="onlineEnabledDesc" class="toggle-desc">현재 닫혀 있어요 (학생 입장 불가)</div>
+          </div>
+          <button id="toggleOnlineBtn" class="green small-btn">🔓 온라인 대국 열기</button>
+        </div>
+
+        <div class="toggle-box">
+          <div>
+            <div class="toggle-title">학생 방 만들기 권한</div>
+            <div id="studentRoomsDesc" class="toggle-desc">현재 선생님만 방을 만들 수 있어요</div>
+          </div>
+          <button id="toggleStudentRoomsBtn" class="blue small-btn">학생 방 만들기 허용</button>
+        </div>
+      </div>
+
+      <div class="teacher-quick-row">
+        <span id="teacherStatusMsg" class="hint-text" style="margin:0"></span>
+        <button id="teacherCloseAllBtn" class="danger tiny-btn">🧹 열린 방 모두 닫기</button>
+      </div>
+    </div>
+
+    <!-- 온라인 대국 닫힘 안내 배너 (학생에게 표시) -->
+    <div id="onlineClosedBanner" class="card closed-banner" hidden>
+      <div class="closed-icon">🔒</div>
+      <h3>지금은 온라인 대국이 닫혀 있어요</h3>
+      <p>선생님이 <b>교사 관리</b>에서 온라인 대국을 열어주면 바로 참여할 수 있어요!<br>
+      기다리는 동안 <b>컴퓨터와 대결</b>이나 <b>짝과 대결</b>을 즐겨 보세요.</p>
+    </div>
+
+    <!-- 온라인 로비 본문 -->
+    <div id="lobbyBody">
+      <!-- 내 닉네임 + 접속 중인 친구들 -->
+      <div class="lobby-strip">
+        <div class="card nick-card">
+          <label for="nicknameInput" class="card-label">내 닉네임</label>
+          <div class="input-row">
+            <input id="nicknameInput" type="text" maxlength="20" placeholder="닉네임 입력 (예: 지민)" autocomplete="nickname">
+            <button id="saveNickBtn" class="blue small-btn">저장</button>
+          </div>
+          <small id="nickHint" class="hint-text">대국 기록과 랭킹에 이 이름이 표시돼요.</small>
+        </div>
+
+        <div class="card presence-card">
+          <div class="card-head-row">
+            <span class="card-label">지금 접속 중인 친구</span>
+            <strong id="onlineCount" class="count-badge">0명</strong>
+          </div>
+          <div id="onlineFriendsList" class="presence-list">
+            <span class="muted">접속 상태를 불러오는 중…</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 방 만들기 / 코드로 입장 -->
+      <div class="lobby-grid">
+        <div class="card" id="createRoomCard">
+          <h3 id="createRoomTitle">✨ 새 방 만들기</h3>
+          <div id="createRoomFormWrap">
+            <input id="roomTitleInput" type="text" maxlength="36" placeholder="방 이름 (선택, 예: 1모둠 대결방!)">
+            <div id="studentSeatSeg" class="seg seg-compact">
+              <button id="onlineHostBlack" class="selected" aria-pressed="true">⚫ 내가 먼저</button>
+              <button id="onlineHostWhite" aria-pressed="false">⚪ 친구가 먼저</button>
+            </div>
+            <div id="teacherSeatSeg" class="seg seg-compact" hidden>
+              <button data-tseat="open" class="selected" aria-pressed="true">👫 학생끼리 방</button>
+              <button data-tseat="black" aria-pressed="false">⚫ 교사 먼저</button>
+              <button data-tseat="white" aria-pressed="false">⚪ 학생 먼저</button>
+            </div>
+            <button id="createRoomBtn" class="green full-btn">방 만들고 초대하기</button>
+          </div>
+          <div id="createRoomLockedMsg" class="locked-note" hidden>
+            🔒 현재는 <b>선생님만 방을 만들 수 있어요</b>.<br>
+            오른쪽 <b>방 코드로 들어가기</b> 또는 아래 <b>열린 방 목록</b>에서 참가해 주세요!
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>🚪 방 코드로 들어가기</h3>
+          <p class="card-desc">선생님이나 친구에게 받은 6자리 코드를 입력하면 바로 연결돼요.</p>
+          <input id="roomCodeInput" class="code-input" type="text" maxlength="12" placeholder="예: A3K9M2" autocomplete="off">
+          <button id="joinCodeBtn" class="pink full-btn">코드로 입장하기</button>
+        </div>
+      </div>
+
+      <p id="lobbyMessage" class="lobby-message" role="status" aria-live="polite"></p>
+
+      <!-- 열린 방 목록 -->
+      <div class="card rooms-card">
+        <div class="card-head-row">
+          <h3>🏠 열린 방 목록</h3>
+          <button id="refreshRoomsBtn" class="taupe small-btn">↻ 새로고침</button>
+        </div>
+        <div id="openRoomsList" class="rooms-list">
+          <p class="muted">열린 방을 불러오는 중…</p>
+        </div>
       </div>
     </div>
   </section>

@@ -157,3 +157,107 @@ begin
     alter publication supabase_realtime add table public.gomoku_rooms;
   end if;
 end $$;
+
+-- =====================================================================
+-- Teacher controls: settings gate, PIN authentication, and teacher RPCs
+-- =====================================================================
+
+create table if not exists public.gomoku_settings (
+  id smallint primary key default 1 check (id = 1),
+  online_enabled boolean not null default false,
+  allow_student_rooms boolean not null default false,
+  pin_changed boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.gomoku_settings (id, online_enabled, allow_student_rooms, pin_changed)
+values (1, false, false, false)
+on conflict (id) do nothing;
+
+alter table public.gomoku_settings enable row level security;
+revoke all on public.gomoku_settings from anon, authenticated;
+grant select on public.gomoku_settings to anon, authenticated;
+
+drop policy if exists gomoku_settings_select on public.gomoku_settings;
+create policy gomoku_settings_select on public.gomoku_settings
+  for select
+  to anon, authenticated
+  using (true);
+
+alter table public.gomoku_settings replica identity full;
+
+create table if not exists public.gomoku_teacher_secret (
+  id smallint primary key default 1 check (id = 1),
+  pin_hash text not null,
+  failed_attempts integer not null default 0,
+  locked_until timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- Replace placeholder PIN with your own PIN before running in a new project
+insert into public.gomoku_teacher_secret (id, pin_hash)
+values (1, extensions.crypt('CHANGE_ME_PIN', extensions.gen_salt('bf')))
+on conflict (id) do nothing;
+
+alter table public.gomoku_teacher_secret enable row level security;
+revoke all on public.gomoku_teacher_secret from anon, authenticated;
+
+create table if not exists public.gomoku_teacher_sessions (
+  token_hash text primary key,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '12 hours')
+);
+
+create index if not exists gomoku_teacher_sessions_expires_idx
+  on public.gomoku_teacher_sessions (expires_at);
+
+alter table public.gomoku_teacher_sessions enable row level security;
+revoke all on public.gomoku_teacher_sessions from anon, authenticated;
+
+alter table public.gomoku_rooms
+  add column if not exists created_by_teacher boolean not null default false;
+
+drop policy if exists gomoku_rooms_insert on public.gomoku_rooms;
+create policy gomoku_rooms_insert on public.gomoku_rooms
+  for insert
+  to anon, authenticated
+  with check (
+    (select s.online_enabled and s.allow_student_rooms from public.gomoku_settings s where s.id = 1)
+    and status = 'waiting'
+    and move_count = 0
+    and round_no = 1
+    and created_by_teacher = false
+    and (black_player_id = host_player_id or white_player_id = host_player_id)
+  );
+
+drop policy if exists gomoku_rooms_update on public.gomoku_rooms;
+create policy gomoku_rooms_update on public.gomoku_rooms
+  for update
+  to anon, authenticated
+  using (
+    (select s.online_enabled from public.gomoku_settings s where s.id = 1)
+    and status in ('waiting', 'playing', 'finished')
+  )
+  with check (
+    (select s.online_enabled from public.gomoku_settings s where s.id = 1)
+    and status in ('waiting', 'playing', 'finished', 'abandoned')
+    and move_count between 0 and 225
+  );
+
+-- See migration add_gomoku_teacher_controls for RPC definitions:
+-- gomoku_teacher_check_session, gomoku_teacher_login, gomoku_teacher_logout,
+-- gomoku_teacher_update_settings, gomoku_teacher_change_pin,
+-- gomoku_teacher_create_room, gomoku_teacher_close_room, gomoku_teacher_close_all_rooms
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'gomoku_settings'
+  ) then
+    alter publication supabase_realtime add table public.gomoku_settings;
+  end if;
+end $$;

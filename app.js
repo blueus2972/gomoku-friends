@@ -10,6 +10,15 @@ import {
 import {
   getPlayerProfile,
   savePlayerNickname,
+  fetchOnlineSettings,
+  checkTeacherSession,
+  teacherLogin,
+  teacherLogout,
+  teacherUpdateSettings,
+  teacherChangePin,
+  teacherCreateRoom,
+  teacherCloseRoom,
+  teacherCloseAllRooms,
   listOpenRooms,
   subscribeLobby,
   updateLobbyPresence,
@@ -50,9 +59,12 @@ let session = null;
 let screen = 'home';
 let winning = [];
 
-// Online state
+// Online & Teacher state
 let profile = getPlayerProfile();
+let onlineSettings = { online_enabled: false, allow_student_rooms: false, pin_changed: true };
+let isTeacher = false;
 let onlineHostColor = 1;
+let teacherSeatMode = 'open'; // 'open' | 'black' | 'white'
 let onlineRoom = null;
 let onlineRole = { color: 0, role: 'spectator' };
 let onlinePresence = [];
@@ -156,7 +168,7 @@ async function leaveOnlineRoomCleanup() {
   shownFinishKey = null;
   setRoomQueryParam(null);
   await unsubscribeRoom();
-  if (prev && prev.status === 'waiting' && prev.host_player_id === profile.id) {
+  if (prev && prev.status === 'waiting' && prev.host_player_id === profile.id && !prev.created_by_teacher) {
     await cancelWaitingRoom({ room: prev, playerId: profile.id });
   }
 }
@@ -171,8 +183,9 @@ function dialog(title, html, actions = [['알겠어요! 👍', () => {}]]) {
       b.textContent = label;
       b.className = i === actions.length - 1 ? 'blue' : 'taupe';
       b.onclick = () => {
+        const keepOpen = fn?.();
+        if (keepOpen === false) return;
         $('dialog').close();
-        fn();
         scheduleAI();
       };
       return b;
@@ -257,6 +270,7 @@ $('board').append(...cells);
 function isMyOnlineTurn() {
   return (
     mode === 'online' &&
+    onlineSettings.online_enabled &&
     onlineRoom &&
     onlineRoom.status === 'playing' &&
     onlineRole.color > 0 &&
@@ -276,7 +290,7 @@ function render() {
     $('showForbidden').checked &&
     !over &&
     !isReplay &&
-    (!isOnline || (onlineRoom?.status === 'playing' && onlineRole.color > 0));
+    (!isOnline || (onlineSettings.online_enabled && onlineRoom?.status === 'playing' && onlineRole.color > 0));
 
   const lastMoveIndex = isReplay
     ? replayStep > 0
@@ -386,8 +400,8 @@ function renderOnlineSidebar() {
 
   $('roomCodeDisplay').textContent = room.room_code;
 
-  const blackLabel = room.black_name ? room.black_name : '친구 기다리는 중…';
-  const whiteLabel = room.white_name ? room.white_name : '친구 기다리는 중…';
+  const blackLabel = room.black_name ? room.black_name : '참가자 기다리는 중…';
+  const whiteLabel = room.white_name ? room.white_name : '참가자 기다리는 중…';
   const blackMe = myColor === 1 ? ' (나)' : '';
   const whiteMe = myColor === 2 ? ' (나)' : '';
 
@@ -404,12 +418,15 @@ function renderOnlineSidebar() {
     </div>
   `;
 
-  // Notice banner: waiting / undo request / rematch
+  // Notice banner: closed / waiting / undo request / rematch
   const notice = $('onlineNotice');
   notice.hidden = true;
   notice.replaceChildren();
 
-  if (room.status === 'waiting') {
+  if (!onlineSettings.online_enabled) {
+    notice.hidden = false;
+    notice.innerHTML = '🔒 <b>선생님이 온라인 대국을 닫았어요.</b><br>선생님이 다시 열어줄 때까지 잠시 대기해 주세요.';
+  } else if (room.status === 'waiting') {
     notice.hidden = false;
     notice.innerHTML = `⏳ <b>친구를 기다리고 있어요!</b><br>위 <b>초대 링크</b>나 방 코드(<b>${escapeHtml(
       room.room_code
@@ -460,7 +477,10 @@ function renderOnlineSidebar() {
   $('turn').className = 'turn ' + (activeTurn === 1 ? 'black' : 'white');
   $('avatar').textContent = activeTurn === 1 ? '●' : '○';
 
-  if (room.status === 'waiting') {
+  if (!onlineSettings.online_enabled) {
+    $('turnTitle').textContent = '온라인 대국 닫힘 🔒';
+    $('turnText').textContent = '선생님이 다시 열어주면 이어서 둘 수 있어요.';
+  } else if (room.status === 'waiting') {
     $('turnTitle').textContent = '친구를 기다려요…';
     $('turnText').textContent = '친구가 들어오면 자동으로 대국이 시작돼요!';
   } else if (room.status === 'finished') {
@@ -477,7 +497,7 @@ function renderOnlineSidebar() {
         : '☁️ 대국 기록이 Supabase에 저장되었어요!';
   } else if (room.status === 'abandoned') {
     $('turnTitle').textContent = '방이 닫혔어요';
-    $('turnText').textContent = '로비로 돌아가 새 대국을 시작해 보세요.';
+    $('turnText').textContent = '로비로 돌아가 다른 방을 확인해 보세요.';
   } else {
     const turnOwner = activeTurn === 1 ? room.black_name || '검은 돌' : room.white_name || '흰 돌';
     if (myColor === 0) {
@@ -493,9 +513,11 @@ function renderOnlineSidebar() {
   }
 
   // Action buttons for online mode
+  const gateOpen = Boolean(onlineSettings.online_enabled);
   $('undo').textContent = '↩ 무르기 요청';
   $('undo').className = 'blue';
   $('undo').disabled =
+    !gateOpen ||
     myColor === 0 ||
     room.status !== 'playing' ||
     !room.move_count ||
@@ -505,11 +527,11 @@ function renderOnlineSidebar() {
     const myReady = myColor === 1 ? room.rematch_black : room.rematch_white;
     $('restart').textContent = myReady ? '⏳ 재대국 대기 중' : '↻ 다시 대결';
     $('restart').className = 'green';
-    $('restart').disabled = myColor === 0 || myReady;
+    $('restart').disabled = !gateOpen || myColor === 0 || myReady;
   } else {
     $('restart').textContent = '🏳️ 기권하기';
     $('restart').className = 'danger';
-    $('restart').disabled = myColor === 0 || room.status !== 'playing';
+    $('restart').disabled = !gateOpen || myColor === 0 || room.status !== 'playing';
   }
 
   $('change').textContent = '🚪 로비로';
@@ -687,7 +709,6 @@ async function placeOnline(i) {
   const nextTurn = 3 - myColor;
   const isDraw = !winCells.length && !legalMoves(nextBoard, nextTurn).length;
 
-  // Optimistic local feedback
   board = nextBoard;
   moves = nextMoves;
   winning = winCells;
@@ -714,9 +735,8 @@ async function placeOnline(i) {
     }
   } catch (err) {
     onlineSubmitting = false;
-    // Restore authoritative room state
     if (onlineRoom) applyOnlineRoomState(onlineRoom);
-    $('message').textContent = '착수 전송에 실패했어요. 네트워크를 확인해 주세요.';
+    $('message').textContent = '착수 전송에 실패했어요. 온라인 대국 상태나 네트워크를 확인해 주세요.';
     console.error(err);
   }
 }
@@ -727,7 +747,6 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   const prevRound = onlineRoom ? onlineRoom.round_no : -1;
   const prevStatus = onlineRoom ? onlineRoom.status : null;
 
-  // Ignore stale snapshots from an older round or older move count within the same round
   if (
     onlineRoom &&
     onlineRoom.room_code === nextRoom.room_code &&
@@ -751,6 +770,8 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   if (prevStatus === 'waiting' && nextRoom.status === 'playing') {
     tone(true);
     $('message').textContent = '🎉 친구가 입장했어요! 대국을 시작합니다.';
+  } else if (nextRoom.status === 'abandoned') {
+    $('message').textContent = '이 방은 종료되었어요. 로비로 돌아가 주세요.';
   } else if (prevRound > 0 && nextRoom.round_no > prevRound) {
     if ($('dialog').open) $('dialog').close();
     tone(true);
@@ -764,12 +785,10 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
 
   render();
 
-  // Handle finished dialog once per (room_code, round_no)
   if (nextRoom.status === 'finished') {
     const finishKey = `${nextRoom.room_code}:${nextRoom.round_no}`;
     if (shownFinishKey !== finishKey) {
       shownFinishKey = finishKey;
-      // Defensive save (unique index guarantees no duplicates)
       saveOnlineRoomMatch(nextRoom);
       const winnerName =
         nextRoom.winner === 1
@@ -785,7 +804,7 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
           ? `${escapeHtml(winnerName)} 님이 기권승을 거뒀어요!`
           : `${escapeHtml(winnerName)} 님이 다섯 알을 완성했어요!`;
       const actions = [['판 살펴보기', () => {}]];
-      if (onlineRole.color > 0) {
+      if (onlineRole.color > 0 && onlineSettings.online_enabled) {
         actions.push(['다시 대결 신청', () => handleOnlineRematch()]);
       }
       dialog(
@@ -846,7 +865,7 @@ function undoLocal() {
 }
 
 async function handleUndoRequest() {
-  if (!onlineRoom || onlineRole.color === 0 || onlineRoom.status !== 'playing') return;
+  if (!onlineRoom || onlineRole.color === 0 || onlineRoom.status !== 'playing' || !onlineSettings.online_enabled) return;
   try {
     const updated = await requestOnlineUndo({ room: onlineRoom, playerId: profile.id });
     if (updated) applyOnlineRoomState(updated);
@@ -868,7 +887,7 @@ async function handleUndoResponse(accept) {
 }
 
 async function handleOnlineRematch() {
-  if (!onlineRoom || onlineRole.color === 0 || onlineRoom.status !== 'finished') return;
+  if (!onlineRoom || onlineRole.color === 0 || onlineRoom.status !== 'finished' || !onlineSettings.online_enabled) return;
   try {
     const updated = await requestOnlineRematch({ room: onlineRoom, playerId: profile.id });
     if (updated) applyOnlineRoomState(updated);
@@ -896,13 +915,285 @@ function rules() {
       <li>돌은 칸 안이 아니라 <b>선이 만나는 곳</b>에 놓아요.</li>
       <li><b>3·3은 금지!</b> 양끝이 빈 이어진 세 돌이 두 방향에서 동시에 생기는 자리는 양쪽 모두 놓을 수 없어요. ×로 표시해요.</li>
       <li>떨어진 3이 섞인 경우와 4·3은 괜찮아요. 5개 이상 완성하는 수는 승리를 우선해요.</li>
-      <li>온라인 대결에서는 상대방에게 <b>한 수 무르기 요청</b>이나 <b>다시 대결</b>을 보낼 수 있어요.</li>
-    </ol>
-    <p>완료된 대국은 자동으로 Supabase에 저장되며, <b>대국 기록</b>에서 기보를 다시 볼 수 있어요.</p>`
+      <li>온라인 대국은 <b>교사 관리</b>에서 열었을 때 참여할 수 있고, 완료된 대국은 Supabase에 자동 저장돼요.</li>
+    </ol>`
+  );
+}
+
+// ===== Teacher Controls =====
+function openTeacherLoginDialog() {
+  dialog(
+    '👩‍🏫 교사 인증',
+    `<p>온라인 대국을 열거나 방 만들기 권한을 설정하려면 교사 비밀번호를 입력해 주세요.</p>
+     <div class="pin-form">
+       <label for="teacherPinInput">교사 비밀번호</label>
+       <input id="teacherPinInput" type="password" inputmode="numeric" maxlength="20" placeholder="비밀번호 입력" autocomplete="current-password">
+       <p id="teacherPinError" class="pin-error"></p>
+     </div>`,
+    [
+      ['취소', () => {}],
+      [
+        '확인',
+        () => {
+          submitTeacherLogin();
+          return false;
+        },
+      ],
+    ]
+  );
+  setTimeout(() => {
+    const inp = $('teacherPinInput');
+    if (inp) {
+      inp.focus();
+      inp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitTeacherLogin();
+        }
+      };
+    }
+  }, 50);
+}
+
+async function submitTeacherLogin() {
+  const inp = $('teacherPinInput');
+  const errEl = $('teacherPinError');
+  if (!inp || !errEl) return;
+  const pin = inp.value.trim();
+  if (!pin) {
+    errEl.textContent = '비밀번호를 입력해 주세요.';
+    inp.focus();
+    return;
+  }
+  errEl.textContent = '확인 중…';
+  try {
+    const res = await teacherLogin(pin);
+    if (res?.ok) {
+      isTeacher = true;
+      if (res.settings) onlineSettings = res.settings;
+      $('dialog').close();
+      renderLobbyAccess();
+      await refreshOpenRooms();
+      $('teacherStatusMsg').textContent = '교사 모드가 활성화되었어요.';
+    } else {
+      errEl.textContent = res?.error || '교사 비밀번호가 올바르지 않아요.';
+      inp.select();
+    }
+  } catch (err) {
+    errEl.textContent = '서버 연결에 실패했어요. 잠시 후 다시 시도해 주세요.';
+    console.error(err);
+  }
+}
+
+function openTeacherChangePinDialog() {
+  dialog(
+    '🔑 교사 비밀번호 변경',
+    `<div class="pin-form">
+       <label for="curPinInput">현재 비밀번호</label>
+       <input id="curPinInput" type="password" inputmode="numeric" maxlength="20" placeholder="현재 비밀번호">
+       <label for="newPinInput">새 비밀번호 (4~20자)</label>
+       <input id="newPinInput" type="password" inputmode="numeric" maxlength="20" placeholder="새 비밀번호">
+       <label for="confirmPinInput">새 비밀번호 확인</label>
+       <input id="confirmPinInput" type="password" inputmode="numeric" maxlength="20" placeholder="새 비밀번호 다시 입력">
+       <p id="changePinError" class="pin-error"></p>
+     </div>`,
+    [
+      ['취소', () => {}],
+      [
+        '변경하기',
+        () => {
+          submitTeacherChangePin();
+          return false;
+        },
+      ],
+    ]
+  );
+  setTimeout(() => $('curPinInput')?.focus(), 50);
+}
+
+async function submitTeacherChangePin() {
+  const cur = $('curPinInput')?.value.trim() || '';
+  const next = $('newPinInput')?.value.trim() || '';
+  const conf = $('confirmPinInput')?.value.trim() || '';
+  const errEl = $('changePinError');
+  if (!cur || !next) {
+    errEl.textContent = '현재 비밀번호와 새 비밀번호를 모두 입력해 주세요.';
+    return;
+  }
+  if (next.length < 4 || next.length > 20) {
+    errEl.textContent = '새 비밀번호는 4~20자로 입력해 주세요.';
+    return;
+  }
+  if (next !== conf) {
+    errEl.textContent = '새 비밀번호 확인이 일치하지 않아요.';
+    return;
+  }
+  errEl.textContent = '변경 중…';
+  try {
+    const res = await teacherChangePin({ currentPin: cur, newPin: next });
+    if (res?.ok) {
+      if (res.settings) onlineSettings = res.settings;
+      $('dialog').close();
+      $('teacherStatusMsg').textContent = '✅ 교사 비밀번호가 변경되었어요.';
+    } else {
+      errEl.textContent = res?.error || '비밀번호를 변경하지 못했어요.';
+    }
+  } catch (err) {
+    errEl.textContent = '변경 중 오류가 발생했어요.';
+    console.error(err);
+  }
+}
+
+async function handleToggleOnlineEnabled() {
+  const nextVal = !onlineSettings.online_enabled;
+  const btn = $('toggleOnlineBtn');
+  btn.disabled = true;
+  try {
+    const res = await teacherUpdateSettings({
+      online_enabled: nextVal,
+      allow_student_rooms: onlineSettings.allow_student_rooms,
+    });
+    if (res?.ok && res.settings) {
+      onlineSettings = res.settings;
+      renderLobbyAccess();
+      $('teacherStatusMsg').textContent = nextVal
+        ? '🔓 온라인 대국을 열었어요! 학생들이 입장할 수 있어요.'
+        : '🔒 온라인 대국을 닫았어요. 학생 입장이 차단돼요.';
+      if (nextVal) await refreshOpenRooms();
+    } else {
+      $('teacherStatusMsg').textContent = res?.error || '설정을 바꾸지 못했어요.';
+      if (res?.error?.includes('만료')) {
+        isTeacher = false;
+        renderLobbyAccess();
+      }
+    }
+  } catch (err) {
+    $('teacherStatusMsg').textContent = '설정 변경에 실패했어요.';
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleToggleStudentRooms() {
+  const nextVal = !onlineSettings.allow_student_rooms;
+  const btn = $('toggleStudentRoomsBtn');
+  btn.disabled = true;
+  try {
+    const res = await teacherUpdateSettings({
+      online_enabled: onlineSettings.online_enabled,
+      allow_student_rooms: nextVal,
+    });
+    if (res?.ok && res.settings) {
+      onlineSettings = res.settings;
+      renderLobbyAccess();
+      $('teacherStatusMsg').textContent = nextVal
+        ? '✨ 이제 학생도 직접 방을 만들 수 있어요.'
+        : '👩‍🏫 이제 선생님만 방을 만들 수 있어요.';
+    } else {
+      $('teacherStatusMsg').textContent = res?.error || '설정을 바꾸지 못했어요.';
+      if (res?.error?.includes('만료')) {
+        isTeacher = false;
+        renderLobbyAccess();
+      }
+    }
+  } catch (err) {
+    $('teacherStatusMsg').textContent = '설정 변경에 실패했어요.';
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleTeacherCloseRoom(roomCode) {
+  try {
+    const res = await teacherCloseRoom(roomCode);
+    if (res?.ok) {
+      $('teacherStatusMsg').textContent = `방 ${roomCode}을(를) 닫았어요.`;
+      await refreshOpenRooms();
+    } else if (res?.error?.includes('만료')) {
+      isTeacher = false;
+      renderLobbyAccess();
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function handleTeacherCloseAllRooms() {
+  dialog(
+    '열린 방을 모두 닫을까요?',
+    '<p>현재 대기 중이거나 진행 중인 모든 온라인 방이 닫혀요. 완료된 대국 기록은 유지돼요.</p>',
+    [
+      ['취소', () => {}],
+      [
+        '모두 닫기',
+        async () => {
+          try {
+            const res = await teacherCloseAllRooms();
+            if (res?.ok) {
+              $('teacherStatusMsg').textContent = `🧹 ${res.closed_count ?? 0}개의 방을 모두 닫았어요.`;
+              await refreshOpenRooms();
+            }
+          } catch (err) {
+            console.error(err);
+          }
+        },
+      ],
+    ]
   );
 }
 
 // ===== Online Lobby =====
+function renderLobbyAccess() {
+  $('teacherPanel').hidden = !isTeacher;
+  $('teacherAuthBtn').textContent = isTeacher ? '👩‍🏫 교사 모드 ON' : '👩‍🏫 교사 관리';
+  $('teacherAuthBtn').className = (isTeacher ? 'green' : 'purple') + ' small-btn';
+
+  // Teacher panel toggle states
+  if (isTeacher) {
+    const enabled = Boolean(onlineSettings.online_enabled);
+    const allowStudent = Boolean(onlineSettings.allow_student_rooms);
+
+    $('onlineEnabledDesc').textContent = enabled
+      ? '🟢 현재 열려 있어요 (학생 참여 가능)'
+      : '🔒 현재 닫혀 있어요 (학생 입장 불가)';
+    $('toggleOnlineBtn').textContent = enabled ? '🔒 온라인 대국 닫기' : '🔓 온라인 대국 열기';
+    $('toggleOnlineBtn').className = (enabled ? 'danger' : 'green') + ' small-btn';
+
+    $('studentRoomsDesc').textContent = allowStudent
+      ? '✨ 학생도 자유롭게 방을 만들 수 있어요'
+      : '👩‍🏫 선생님만 방을 만들 수 있어요';
+    $('toggleStudentRoomsBtn').textContent = allowStudent ? '학생 방 만들기 끄기' : '학생 방 만들기 허용';
+    $('toggleStudentRoomsBtn').className = (allowStudent ? 'taupe' : 'blue') + ' small-btn';
+  }
+
+  // Gate whole lobby body when closed and not teacher
+  const closedForStudent = !onlineSettings.online_enabled && !isTeacher;
+  $('onlineClosedBanner').hidden = !closedForStudent;
+  $('lobbyBody').hidden = closedForStudent;
+
+  // Subtitle
+  $('lobbySubtitle').textContent = !onlineSettings.online_enabled
+    ? '선생님이 온라인 대국을 열면 친구들과 실시간으로 대결할 수 있어요.'
+    : onlineSettings.allow_student_rooms
+    ? '닉네임을 적고 방을 만들거나, 열린 방·초대 코드로 바로 들어가요.'
+    : '닉네임을 적고 선생님이 열어준 방이나 초대 코드로 바로 들어가요.';
+
+  // Create room card gating
+  const canCreate = isTeacher || (onlineSettings.online_enabled && onlineSettings.allow_student_rooms);
+  $('createRoomFormWrap').hidden = !canCreate;
+  $('createRoomLockedMsg').hidden = canCreate;
+  $('teacherSeatSeg').hidden = !isTeacher;
+  $('studentSeatSeg').hidden = isTeacher;
+  $('createRoomTitle').textContent = isTeacher ? '👩‍🏫 교사 방 열기' : '✨ 새 방 만들기';
+  $('createRoomBtn').textContent = isTeacher
+    ? teacherSeatMode === 'open'
+      ? '학생 대결 방 열기'
+      : '방 열고 대국 시작하기'
+    : '방 만들고 초대하기';
+}
+
 function ensureNickname(focusOnEmpty = true) {
   const inputVal = sanitizeNickname($('nicknameInput').value);
   if (inputVal) {
@@ -927,17 +1218,29 @@ async function openLobby(prefillCode = '') {
   }
   show('lobby');
   $('nicknameInput').value = profile.name || '';
-  if (prefillCode) {
-    $('roomCodeInput').value = normalizeRoomCode(prefillCode);
-    $('lobbyMessage').textContent = `방 ${normalizeRoomCode(
-      prefillCode
-    )}에 초대되었어요! 닉네임을 적고 '코드로 입장하기'를 눌러 주세요.`;
-    $('nicknameInput').focus();
-  } else {
-    $('lobbyMessage').textContent = '';
+  $('lobbyMessage').textContent = '';
+  $('lobbyStatus').textContent = '🟡 연결 중…';
+
+  try {
+    const [settings, teacherValid] = await Promise.all([fetchOnlineSettings(), checkTeacherSession()]);
+    onlineSettings = settings;
+    isTeacher = teacherValid;
+  } catch (err) {
+    console.error(err);
   }
 
-  $('lobbyStatus').textContent = '🟡 연결 중…';
+  renderLobbyAccess();
+
+  if (prefillCode) {
+    $('roomCodeInput').value = normalizeRoomCode(prefillCode);
+    if (onlineSettings.online_enabled) {
+      $('lobbyMessage').textContent = `방 ${normalizeRoomCode(
+        prefillCode
+      )}에 초대되었어요! 닉네임을 적고 '코드로 입장하기'를 눌러 주세요.`;
+      $('nicknameInput').focus();
+    }
+  }
+
   await refreshOpenRooms();
 
   try {
@@ -948,6 +1251,16 @@ async function openLobby(prefillCode = '') {
       onRoomsChange: () => {
         clearTimeout(roomsRefreshTimer);
         roomsRefreshTimer = setTimeout(refreshOpenRooms, 250);
+      },
+      onSettingsChange: (nextSettings) => {
+        const wasClosed = !onlineSettings.online_enabled;
+        onlineSettings = nextSettings;
+        renderLobbyAccess();
+        if (wasClosed && nextSettings.online_enabled) {
+          tone(true);
+          $('lobbyMessage').textContent = '🎉 선생님이 온라인 대국을 열었어요! 지금 참여할 수 있어요.';
+          refreshOpenRooms();
+        }
       },
       onStatus: (status) => {
         if (status === 'SUBSCRIBED') $('lobbyStatus').textContent = '🟢 실시간 연결됨';
@@ -988,8 +1301,11 @@ async function refreshOpenRooms() {
   try {
     const rooms = await listOpenRooms();
     if (!rooms.length) {
-      container.innerHTML =
-        '<p class="muted">지금 열려 있는 방이 없어요. 위에서 <b>새 방 만들기</b>를 눌러 친구를 초대해 보세요!</p>';
+      container.innerHTML = isTeacher
+        ? '<p class="muted">열려 있는 방이 없어요. 위에서 <b>교사 방 열기</b>로 대국방을 만들어 보세요!</p>'
+        : onlineSettings.allow_student_rooms
+        ? '<p class="muted">지금 열려 있는 방이 없어요. 위에서 <b>새 방 만들기</b>를 눌러 친구를 초대해 보세요!</p>'
+        : '<p class="muted">아직 열린 방이 없어요. 선생님이 방을 열어주면 여기에 바로 나타나요!</p>';
       return;
     }
 
@@ -1007,6 +1323,14 @@ async function refreshOpenRooms() {
         const tag = document.createElement('span');
         tag.className = 'room-tag ' + (r.status === 'waiting' ? 'waiting' : 'playing');
         tag.textContent = r.status === 'waiting' ? '⏳ 대기 중' : '🔥 대결 중';
+        top.append(tag);
+
+        if (r.created_by_teacher) {
+          const tTag = document.createElement('span');
+          tTag.className = 'room-tag teacher';
+          tTag.textContent = '👩‍🏫 선생님 개설';
+          top.append(tTag);
+        }
 
         const codeSpan = document.createElement('span');
         codeSpan.className = 'room-code-mini';
@@ -1016,31 +1340,47 @@ async function refreshOpenRooms() {
         timeSpan.className = 'room-item-meta';
         timeSpan.textContent = formatRelativeTime(r.updated_at);
 
-        top.append(tag, codeSpan, timeSpan);
+        top.append(codeSpan, timeSpan);
 
         const title = document.createElement('div');
         title.className = 'room-item-title';
-        const hostName = r.black_name || r.white_name || '오목친구';
+        const hostName = r.black_name || r.white_name || (r.created_by_teacher ? '선생님' : '오목친구');
         title.textContent = r.title || `${hostName} 님의 방`;
 
         const meta = document.createElement('div');
         meta.className = 'room-item-meta';
         if (r.status === 'waiting') {
-          const seatInfo = r.black_player_id ? `⚫ ${r.black_name} (선공)` : `⚪ ${r.white_name} (후공)`;
-          meta.textContent = `${seatInfo} · 친구를 기다리는 중`;
+          if (!r.black_player_id && !r.white_player_id) {
+            meta.textContent = '학생 2명 참가 대기 중 (0/2)';
+          } else {
+            const seatInfo = r.black_player_id ? `⚫ ${r.black_name} (선공)` : `⚪ ${r.white_name} (후공)`;
+            meta.textContent = `${seatInfo} · 상대 기다리는 중 (1/2)`;
+          }
         } else {
           meta.textContent = `⚫ ${r.black_name || '검은 돌'} vs ⚪ ${r.white_name || '흰 돌'} · ${r.move_count}수 진행 중`;
         }
 
         info.append(top, title, meta);
 
+        const actWrap = document.createElement('div');
+        actWrap.className = 'room-item-actions';
+
         const btn = document.createElement('button');
         const isMine = r.black_player_id === profile.id || r.white_player_id === profile.id;
         btn.className = (r.status === 'waiting' || isMine ? 'green' : 'blue') + ' small-btn';
         btn.textContent = isMine ? '↩ 돌아가기' : r.status === 'waiting' ? '⚔️ 참가하기' : '👀 관전하기';
         btn.onclick = () => enterOnlineRoom(r.room_code);
+        actWrap.append(btn);
 
-        item.append(info, btn);
+        if (isTeacher) {
+          const closeBtn = document.createElement('button');
+          closeBtn.className = 'danger tiny-btn';
+          closeBtn.textContent = '닫기';
+          closeBtn.onclick = () => handleTeacherCloseRoom(r.room_code);
+          actWrap.append(closeBtn);
+        }
+
+        item.append(info, actWrap);
         return item;
       })
     );
@@ -1051,9 +1391,60 @@ async function refreshOpenRooms() {
 }
 
 async function handleCreateRoom() {
+  const btn = $('createRoomBtn');
+  if (isTeacher) {
+    const nick = sanitizeNickname($('nicknameInput').value) || profile.name || '선생님';
+    if ($('nicknameInput').value.trim()) {
+      profile = savePlayerNickname(nick);
+    }
+    btn.disabled = true;
+    $('lobbyMessage').textContent = '교사 방을 열고 있어요…';
+    try {
+      const res = await teacherCreateRoom({
+        playerId: profile.id,
+        playerName: nick,
+        seatMode: teacherSeatMode,
+        title: $('roomTitleInput').value,
+      });
+      $('roomTitleInput').value = '';
+      if (res.settings) {
+        onlineSettings = res.settings;
+        renderLobbyAccess();
+      }
+      if (teacherSeatMode === 'open') {
+        await refreshOpenRooms();
+        const code = res.room.room_code;
+        const link = `${location.origin}${location.pathname}?room=${code}`;
+        $('lobbyMessage').textContent = `✅ 학생 대결 방(${code})이 열렸어요! 학생들이 로비에서 바로 참가할 수 있어요.`;
+        dialog(
+          '✨ 학생 대결 방이 열렸어요!',
+          `<p>방 코드: <b style="font-size:20px;letter-spacing:2px">${escapeHtml(code)}</b></p>
+           <p>학생들은 로비의 <b>열린 방 목록</b>에서 클릭하거나, 아래 초대 링크로 바로 들어올 수 있어요.</p>`,
+          [
+            ['📋 코드 복사', () => copyText(code, `방 코드 ${code} 복사 완료!`)],
+            ['🔗 초대 링크 복사', () => copyText(link, '초대 링크를 복사했어요!')],
+            ['확인', () => {}],
+          ]
+        );
+      } else {
+        await launchOnlineGame(res.room, { joinedNow: false });
+      }
+    } catch (err) {
+      $('lobbyMessage').textContent = err?.message || '방을 열지 못했어요.';
+      if (err?.message?.includes('만료') || err?.message?.includes('로그인')) {
+        isTeacher = false;
+        renderLobbyAccess();
+      }
+      console.error(err);
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  // Student creating a room (when allowed)
   const nick = ensureNickname(true);
   if (!nick) return;
-  const btn = $('createRoomBtn');
   btn.disabled = true;
   $('lobbyMessage').textContent = '방을 만들고 있어요…';
   try {
@@ -1115,6 +1506,17 @@ async function launchOnlineGame(room, { joinedNow = false } = {}) {
         onlinePresence = list;
         if (mode === 'online' && screen === 'game') renderOnlineSidebar();
       },
+      onSettingsChange: (nextSettings) => {
+        onlineSettings = nextSettings;
+        if (mode === 'online' && screen === 'game') {
+          if (!nextSettings.online_enabled) {
+            $('message').textContent = '🔒 선생님이 온라인 대국을 닫았어요.';
+          } else {
+            $('message').textContent = '🔓 선생님이 온라인 대국을 다시 열었어요!';
+          }
+          render();
+        }
+      },
     });
   } catch (err) {
     $('message').textContent = '실시간 연결이 불안정해요. 잠시 후 다시 시도해 주세요.';
@@ -1123,9 +1525,10 @@ async function launchOnlineGame(room, { joinedNow = false } = {}) {
 }
 
 async function copyText(text, successMsg) {
+  const target = screen === 'lobby' ? $('lobbyMessage') : $('message');
   try {
     await navigator.clipboard.writeText(text);
-    $('message').textContent = successMsg;
+    if (target) target.textContent = successMsg;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -1135,9 +1538,9 @@ async function copyText(text, successMsg) {
     ta.select();
     try {
       document.execCommand('copy');
-      $('message').textContent = successMsg;
+      if (target) target.textContent = successMsg;
     } catch {
-      $('message').textContent = `복사할 내용: ${text}`;
+      if (target) target.textContent = `복사할 내용: ${text}`;
     }
     ta.remove();
   }
@@ -1304,6 +1707,37 @@ $('historyOnlineBtn').onclick = () => openLobby();
 $('refreshHistoryBtn').onclick = loadHistory;
 $('rules').onclick = rules;
 
+// Teacher button events
+$('teacherAuthBtn').onclick = () => {
+  if (isTeacher) {
+    $('teacherPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else {
+    openTeacherLoginDialog();
+  }
+};
+$('teacherLogoutBtn').onclick = async () => {
+  await teacherLogout();
+  isTeacher = false;
+  renderLobbyAccess();
+  await refreshOpenRooms();
+};
+$('teacherChangePinBtn').onclick = openTeacherChangePinDialog;
+$('toggleOnlineBtn').onclick = handleToggleOnlineEnabled;
+$('toggleStudentRoomsBtn').onclick = handleToggleStudentRooms;
+$('teacherCloseAllBtn').onclick = handleTeacherCloseAllRooms;
+
+document.querySelectorAll('[data-tseat]').forEach((btn) => {
+  btn.onclick = () => {
+    teacherSeatMode = btn.dataset.tseat;
+    document.querySelectorAll('[data-tseat]').forEach((b) => {
+      const on = b.dataset.tseat === teacherSeatMode;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    renderLobbyAccess();
+  };
+});
+
 $('humanFirst').onclick = () => {
   human = 1;
   updateFirst();
@@ -1462,19 +1896,29 @@ $('sound').onclick = () => {
   if (sound) tone();
 };
 
-// Reconcile online room on tab wake-up
+// Reconcile online room & settings on tab wake-up
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && screen === 'game' && mode === 'online' && onlineRoom) {
     try {
-      const latest = await fetchRoomByCode(onlineRoom.room_code);
+      const [latest, settings] = await Promise.all([
+        fetchRoomByCode(onlineRoom.room_code),
+        fetchOnlineSettings(),
+      ]);
+      onlineSettings = settings;
       if (latest) applyOnlineRoomState(latest);
+      else render();
     } catch {}
   }
 });
 
-// Clean up waiting room if host closes the tab
+// Clean up student waiting room if host closes the tab
 window.addEventListener('beforeunload', () => {
-  if (onlineRoom && onlineRoom.status === 'waiting' && onlineRoom.host_player_id === profile.id) {
+  if (
+    onlineRoom &&
+    onlineRoom.status === 'waiting' &&
+    onlineRoom.host_player_id === profile.id &&
+    !onlineRoom.created_by_teacher
+  ) {
     cancelWaitingRoom({ room: onlineRoom, playerId: profile.id });
   }
 });
@@ -1485,9 +1929,16 @@ renderContinue();
 // Handle invite deep link (?room=CODE)
 const inviteCode = normalizeRoomCode(new URLSearchParams(location.search).get('room'));
 if (inviteCode.length >= 4) {
-  if (profile.name) {
-    enterOnlineRoom(inviteCode);
-  } else {
-    openLobby(inviteCode);
-  }
+  (async () => {
+    try {
+      onlineSettings = await fetchOnlineSettings();
+    } catch {}
+    if (!onlineSettings.online_enabled) {
+      await openLobby(inviteCode);
+    } else if (profile.name) {
+      await enterOnlineRoom(inviteCode);
+    } else {
+      await openLobby(inviteCode);
+    }
+  })();
 }
