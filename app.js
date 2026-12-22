@@ -475,6 +475,9 @@ function render() {
   $('board').hidden = isChess;
   $('chessBoard').hidden = !isChess;
   $('showForbidden').closest('label').hidden = isChess;
+  $('hintText').innerHTML = isChess
+    ? '내 킹이 공격받고 있지 않은지 먼저 살펴보세요.<br>말을 잡기 전에, 그 칸이 안전한지도 확인해요.'
+    : '상대의 돌이 네 개 이어졌나요?<br>먼저 막고, 내 기회를 찾아보세요.';
   $('boardCaption').textContent = isChess
     ? '말을 누르면 갈 수 있는 칸이 표시돼요. 상대 킹을 체크메이트하면 이겨요!'
     : '가로 · 세로 · 대각선, 다섯 알을 이어 보세요.';

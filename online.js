@@ -293,6 +293,8 @@ export async function ensureLobbySubscription(
     ts: Date.now(),
   };
 
+  // A closed lobby channel (dropped connection) is rebuilt instead of reused
+  if (lobbyChannel && lobbyChannel.state === 'closed') lobbyChannel = null;
   if (lobbyChannel) {
     try {
       await lobbyChannel.track(lastPresencePayload);
@@ -386,9 +388,16 @@ export async function unsubscribeLobby() {
   if (!lobbyChannel) return;
   const ch = lobbyChannel;
   lobbyChannel = null;
+  await closeChannel(ch);
+}
+
+// supabase-js 2.50's client.removeChannel(ch) drops EVERY channel and disconnects the socket
+// (it compares the _joinRef method instead of its value). Leaving a match used to kill the lobby
+// connection this way until the page was refreshed. channel.unsubscribe() removes only that channel.
+async function closeChannel(ch) {
+  if (!ch) return;
   try {
-    const sb = await getSupabase();
-    await sb.removeChannel(ch);
+    await ch.unsubscribe();
   } catch {}
 }
 
@@ -605,10 +614,7 @@ export async function unsubscribeRoom() {
   if (!roomChannel) return;
   const ch = roomChannel;
   roomChannel = null;
-  try {
-    const sb = await getSupabase();
-    await sb.removeChannel(ch);
-  } catch {}
+  await closeChannel(ch);
 }
 
 // All in-match changes go through the server function game_room_action, which checks that
