@@ -1,6 +1,7 @@
-// Registry of games the arena can host. Each later game (chess, janggi, yut) adds one entry here
+// Registry of games the arena can host. Each later game (janggi, yut) adds one entry here
 // plus its own rules module; the lobby, invites, roster and records are shared by all of them.
 import * as omokRules from './engine.js';
+import * as chessRules from './chess.js';
 
 export const GAMES = {
   omok: {
@@ -9,13 +10,36 @@ export const GAMES = {
     icon: '⚫',
     players: 2,
     rules: omokRules,
+    // seat 1 moves first
+    seats: {
+      1: { icon: '⚫', name: '검은 돌', short: '흑' },
+      2: { icon: '⚪', name: '흰 돌', short: '백' },
+    },
+    pieceWord: '돌',
+  },
+  chess: {
+    id: 'chess',
+    label: '체스',
+    icon: '♞',
+    players: 2,
+    rules: chessRules,
+    seats: {
+      1: { icon: '♔', name: '백(흰 말)', short: '백' },
+      2: { icon: '♚', name: '흑(검은 말)', short: '흑' },
+    },
+    pieceWord: '말',
   },
 };
 
 export const DEFAULT_GAME = 'omok';
+export const GAME_ORDER = ['omok', 'chess'];
 
 export function getGame(type) {
   return GAMES[type] || GAMES[DEFAULT_GAME];
+}
+
+export function seatInfo(type, seat) {
+  return getGame(type).seats[seat === 2 ? 2 : 1];
 }
 
 // Show which game a card is about only once the arena hosts more than one game

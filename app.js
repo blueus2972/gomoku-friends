@@ -8,7 +8,8 @@ import {
   filterVisibleRoster,
   groupRosterByMatch,
 } from './online-helpers.js';
-import { gameBadge } from './games.js';
+import { gameBadge, getGame, seatInfo, GAME_ORDER } from './games.js';
+import * as chess from './chess.js';
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -63,6 +64,10 @@ let stats = { ai: [0, 0], pvp: [0, 0] };
 let session = null;
 let screen = 'home';
 let winning = [];
+let gameType = 'omok'; // game shown on the board: 'omok' | 'chess'
+let chessState = chess.initialState();
+let chessSelected = null;
+let chessFlip = false; // black player sees the board from black's side
 
 // Online Arena & Teacher state
 let profile = getPlayerProfile();
@@ -92,12 +97,22 @@ let autoJoinInFlight = false;
 let invitesSignature = '';
 let matchesSignature = '';
 const LOBBY_POLL_MS = 5000;
+const INVITE_GAME_KEY = 'gomoku-friends-invite-game';
+let inviteGame = (() => {
+  try {
+    const saved = localStorage.getItem(INVITE_GAME_KEY);
+    return GAME_ORDER.includes(saved) ? saved : 'omok';
+  } catch {
+    return 'omok';
+  }
+})();
 
 // History & Replay state
 let historyTab = 'online';
 let historyCache = [];
 let replayMatch = null;
 let replayStep = 0;
+let rankGame = 'omok';
 
 try {
   const saved = JSON.parse(localStorage.getItem('gomoku-friends-v1'));
@@ -222,6 +237,7 @@ function restore() {
   if (!session) return;
   const s = session;
   mode = s.mode;
+  gameType = 'omok';
   level = s.level;
   human = s.human;
   moves = s.moves;
@@ -237,6 +253,7 @@ function restore() {
 
 function startLocal() {
   cancelAI();
+  gameType = 'omok';
   onlineRoom = null;
   replayMatch = null;
   board = fresh();
@@ -276,6 +293,165 @@ const cells = Array.from({ length: 225 }, (_, i) => {
 });
 $('board').append(...cells);
 
+// ===== Chess board =====
+const chessCells = Array.from({ length: 64 }, (_, d) => {
+  const b = document.createElement('button');
+  b.className = 'chess-cell';
+  b.setAttribute('role', 'gridcell');
+  b.onclick = () => onChessCellClick(chessFlip ? 63 - d : d);
+  return b;
+});
+$('chessBoard').append(...chessCells);
+
+function myChessTurn() {
+  return (
+    mode === 'online' &&
+    gameType === 'chess' &&
+    isMyOnlineTurn() &&
+    chessState.turn === chess.seatSide(onlineRole.color)
+  );
+}
+
+function renderChessBoard() {
+  const st = chessState;
+  const canMove = myChessTurn();
+  const targets = new Map();
+  if (canMove && chessSelected != null) {
+    for (const m of chess.legalMovesFrom(st, chessSelected)) targets.set(m.to, m);
+  }
+  const checkSq = chess.isInCheck(st) ? chess.findKing(st.board, st.turn) : -1;
+  const last = st.lastMove;
+
+  chessCells.forEach((b, d) => {
+    const sq = chessFlip ? 63 - d : d;
+    const r = Math.floor(sq / 8);
+    const c = sq % 8;
+    const piece = st.board[sq];
+    b.className = 'chess-cell ' + ((r + c) % 2 ? 'dark' : 'light');
+    b.classList.toggle('selected', sq === chessSelected);
+    b.classList.toggle('target', targets.has(sq) && !piece);
+    b.classList.toggle('capture', targets.has(sq) && Boolean(piece));
+    b.classList.toggle('last', Boolean(last && (last.from === sq || last.to === sq)));
+    b.classList.toggle('check', sq === checkSq);
+    b.replaceChildren();
+    if (piece) {
+      const s = document.createElement('span');
+      s.className = 'chess-piece ' + (piece[0] === 'w' ? 'white' : 'black');
+      // Same solid glyph for both sides; color comes from CSS so white pieces stay readable
+      s.textContent = chess.PIECE_SYMBOLS['b' + piece[1]];
+      b.append(s);
+    }
+    if (d % 8 === 0) {
+      const s = document.createElement('span');
+      s.className = 'coord rank';
+      s.textContent = String(8 - r);
+      b.append(s);
+    }
+    if (d >= 56) {
+      const s = document.createElement('span');
+      s.className = 'coord file';
+      s.textContent = chess.FILES[c];
+      b.append(s);
+    }
+    const pieceText = piece ? `${piece[0] === 'w' ? '흰' : '검은'} ${chess.PIECE_NAMES[piece[1]]}` : '빈 칸';
+    b.setAttribute('aria-label', `${chess.squareName(sq)} ${pieceText}`);
+    const usable = canMove && (targets.has(sq) || (piece && piece[0] === st.turn));
+    b.setAttribute('aria-disabled', String(!usable));
+  });
+}
+
+function onChessCellClick(sq) {
+  if (mode !== 'online' || gameType !== 'chess' || $('dialog').open) return;
+  if (!myChessTurn()) return;
+  const st = chessState;
+  const side = chess.seatSide(onlineRole.color);
+
+  if (chessSelected != null) {
+    const options = chess.legalMovesFrom(st, chessSelected).filter((m) => m.to === sq);
+    if (options.length) {
+      if (options[0].promo) {
+        askChessPromotion(chessSelected, sq);
+      } else {
+        placeOnlineChess(options[0]);
+      }
+      return;
+    }
+  }
+
+  const piece = st.board[sq];
+  if (piece && piece[0] === side) {
+    chessSelected = sq === chessSelected ? null : sq;
+    if (chessSelected != null && !chess.legalMovesFrom(st, sq).length) {
+      $('message').textContent = '이 말은 지금 움직일 수 있는 곳이 없어요.';
+    }
+  } else {
+    chessSelected = null;
+  }
+  render();
+}
+
+function askChessPromotion(from, to) {
+  const pick = (promo) => {
+    const move = chess.matchMove(chessState, { from, to, promo });
+    if (move) placeOnlineChess(move);
+  };
+  dialog('폰 승진! 🎉', '<p>폰이 끝까지 갔어요. 어떤 말로 바꿀까요?</p>', [
+    ['♞ 나이트', () => pick('n')],
+    ['♝ 비숍', () => pick('b')],
+    ['♜ 룩', () => pick('r')],
+    ['♛ 퀸', () => pick('q')],
+  ]);
+}
+
+async function placeOnlineChess(move) {
+  if (!myChessTurn()) return;
+  const seat = onlineRole.color;
+  const stored = chess.toStoredMove(move, seat);
+  const next = chess.applyMove(chessState, move);
+  const status = chess.gameStatus(next);
+
+  onlineSubmitting = true;
+  chessSelected = null;
+  chessState = next;
+  moves = [...moves, stored];
+  tone(status.reason === 'checkmate');
+  render();
+
+  try {
+    const res = await submitOnlineMove({
+      room: onlineRoom,
+      color: seat,
+      nextMoves: moves,
+      result: status.over ? (status.winner ? 'win' : 'draw') : null,
+      reason: status.reason,
+    });
+    onlineSubmitting = false;
+    if (res?.room) applyOnlineRoomState(res.room, { fromSelf: true });
+    if (!res?.applied) $('message').textContent = '최신 판 상태로 동기화했어요.';
+  } catch (err) {
+    onlineSubmitting = false;
+    if (onlineRoom) applyOnlineRoomState(onlineRoom);
+    $('message').textContent = '수 전송에 실패했어요. 네트워크를 확인해 주세요.';
+    console.error(err);
+  }
+}
+
+function chessMoveMessage(allMoves) {
+  if (!allMoves.length) return '';
+  const before = chess.replay(allMoves, allMoves.length - 1);
+  const last = allMoves[allMoves.length - 1];
+  const after = chess.replay(allMoves);
+  const check = !after.invalidAt && chess.isInCheck(after) ? ' · 체크!' : '';
+  return `${allMoves.length}번째 수 · ${chess.describeMove(before, last)}${check}`;
+}
+
+// Result line for a finished chess game (room or saved match)
+function chessResultText({ winner, reason, winnerName }) {
+  if (reason === 'resign') return `${winnerName} 님이 기권승을 거뒀어요!`;
+  if (winner === 0) return reason === 'stalemate' ? '스테일메이트! 둘 곳이 없어 무승부예요.' : '무승부예요.';
+  return `체크메이트! ${winnerName} 님이 이겼어요!`;
+}
+
 function isMyOnlineTurn() {
   return (
     mode === 'online' &&
@@ -295,7 +471,17 @@ function render() {
   $('onlineBar').hidden = !isOnline;
   $('replayControls').hidden = !isReplay;
 
+  const isChess = gameType === 'chess';
+  $('board').hidden = isChess;
+  $('chessBoard').hidden = !isChess;
+  $('showForbidden').closest('label').hidden = isChess;
+  $('boardCaption').textContent = isChess
+    ? '말을 누르면 갈 수 있는 칸이 표시돼요. 상대 킹을 체크메이트하면 이겨요!'
+    : '가로 · 세로 · 대각선, 다섯 알을 이어 보세요.';
+  if (isChess) renderChessBoard();
+
   const canShowForbidden =
+    !isChess &&
     $('showForbidden').checked &&
     !over &&
     !isReplay &&
@@ -309,6 +495,7 @@ function render() {
 
   const showWinning = isReplay ? replayStep === moves.length : true;
 
+  if (!isChess) {
   cells.forEach((b, i) => {
     const v = board[i];
     const bad = !v && canShowForbidden && forbidden(board, i, turn);
@@ -347,6 +534,7 @@ function render() {
       (isOnline && !isMyOnlineTurn());
     b.setAttribute('aria-disabled', String(disabled));
   });
+  }
 
   if (isReplay) {
     renderReplaySidebar();
@@ -409,22 +597,25 @@ function renderOnlineSidebar() {
   $('badge').textContent =
     myColor === 0
       ? `👀 관전 중 · ${room.black_name || '흑'} vs ${room.white_name || '백'}`
-      : `🌐 온라인 대국 · ${onlineSettings.arena_title || '우리 반 오목 대국장'}`;
+      : `🌐 ${getGame(gameType).label} 대국 · ${onlineSettings.arena_title || '우리 반 오목 대국장'}`;
 
-  const blackLabel = room.black_name || '검은 돌';
-  const whiteLabel = room.white_name || '흰 돌';
+  const seat1 = seatInfo(gameType, 1);
+  const seat2 = seatInfo(gameType, 2);
+  const word = getGame(gameType).pieceWord;
+  const blackLabel = room.black_name || seat1.name;
+  const whiteLabel = room.white_name || seat2.name;
   const blackMe = myColor === 1 ? ' (나)' : '';
   const whiteMe = myColor === 2 ? ' (나)' : '';
 
   $('onlinePlayers').innerHTML = `
     <div class="player-chip ${room.status === 'playing' && room.turn === 1 ? 'active-turn' : ''}">
       <span class="dot ${blackOnline ? '' : 'offline'}"></span>
-      <span>⚫</span>
+      <span>${seat1.icon}</span>
       <span class="pname">${escapeHtml(blackLabel + blackMe)}</span>
     </div>
     <div class="player-chip ${room.status === 'playing' && room.turn === 2 ? 'active-turn' : ''}">
       <span class="dot ${whiteOnline ? '' : 'offline'}"></span>
-      <span>⚪</span>
+      <span>${seat2.icon}</span>
       <span class="pname">${escapeHtml(whiteLabel + whiteMe)}</span>
     </div>
   `;
@@ -468,7 +659,7 @@ function renderOnlineSidebar() {
   // Turn box
   const activeTurn = room.turn || 1;
   $('turn').className = 'turn ' + (activeTurn === 1 ? 'black' : 'white');
-  $('avatar').textContent = activeTurn === 1 ? '●' : '○';
+  $('avatar').textContent = gameType === 'chess' ? seatInfo(gameType, activeTurn).icon : activeTurn === 1 ? '●' : '○';
 
   if (room.status === 'finished') {
     const winText =
@@ -484,15 +675,22 @@ function renderOnlineSidebar() {
         : '☁️ 대국 기록이 Supabase에 저장되었어요!';
   } else {
     const turnOwner = activeTurn === 1 ? blackLabel : whiteLabel;
+    const inCheck = gameType === 'chess' && chess.isInCheck(chessState);
+    const checkNote = inCheck ? ' · ⚠️ 체크!' : '';
     if (myColor === 0) {
-      $('turnTitle').textContent = `${turnOwner} 차례`;
-      $('turnText').textContent = `${activeTurn === 1 ? '검은' : '흰'} 돌이 수를 고르고 있어요`;
+      $('turnTitle').textContent = `${turnOwner} 차례${checkNote}`;
+      $('turnText').textContent = `${seatInfo(gameType, activeTurn).short}이 수를 고르고 있어요`;
     } else if (activeTurn === myColor) {
-      $('turnTitle').textContent = onlineSubmitting ? '착수 전송 중…' : '내 차례예요!';
-      $('turnText').textContent = `${myColor === 1 ? '검은' : '흰'} 돌을 놓을 곳을 눌러요`;
+      $('turnTitle').textContent = onlineSubmitting ? '수 전송 중…' : `내 차례예요!${checkNote}`;
+      $('turnText').textContent =
+        gameType === 'chess'
+          ? inCheck
+            ? '킹이 공격받고 있어요! 킹을 지키는 수를 둬야 해요.'
+            : '움직일 말을 누른 뒤, 갈 칸을 눌러요'
+          : `${myColor === 1 ? '검은' : '흰'} 돌을 놓을 곳을 눌러요`;
     } else {
       $('turnTitle').textContent = `${turnOwner} 차례예요`;
-      $('turnText').textContent = '상대방이 돌을 놓기를 기다리고 있어요…';
+      $('turnText').textContent = `상대방이 ${word}을 두기를 기다리고 있어요…`;
     }
   }
 
@@ -521,7 +719,7 @@ function renderOnlineSidebar() {
   $('change').className = 'purple';
   $('change').disabled = exitingRoom;
 
-  $('score').innerHTML = `⚫ ${escapeHtml(blackLabel)} <strong>vs</strong> ${escapeHtml(whiteLabel)} ⚪`;
+  $('score').innerHTML = `${seat1.icon} ${escapeHtml(blackLabel)} <strong>vs</strong> ${escapeHtml(whiteLabel)} ${seat2.icon}`;
 }
 
 function renderReplaySidebar() {
@@ -541,6 +739,9 @@ function renderReplaySidebar() {
   $('replayNext').disabled = replayStep >= total;
   $('replayLast').disabled = replayStep >= total;
 
+  const isChessReplay = gameType === 'chess';
+  const seat1 = seatInfo(gameType, 1);
+  const seat2 = seatInfo(gameType, 2);
   const curMove = replayStep > 0 ? moves[replayStep - 1] : null;
   const curColor = curMove ? curMove.c : 1;
   $('turn').className = 'turn ' + (curColor === 1 ? 'black' : 'white');
@@ -553,13 +754,22 @@ function renderReplaySidebar() {
     $('turnTitle').textContent =
       replayMatch.winner === 0 ? '무승부로 종료' : `${replayMatch.winner_name} 승리!`;
     $('turnText').textContent = `총 ${total}수 · ${
-      replayMatch.reason === 'resign' ? '기권승' : replayMatch.winner === 0 ? '무승부' : '5목 완성'
+      replayMatch.reason === 'resign'
+        ? '기권승'
+        : replayMatch.winner === 0
+        ? replayMatch.reason === 'stalemate'
+          ? '스테일메이트 무승부'
+          : '무승부'
+        : isChessReplay
+        ? '체크메이트'
+        : '5목 완성'
     }`;
   } else {
     $('turnTitle').textContent = `${replayStep}번째 수`;
-    $('turnText').textContent = `${curMove.c === 1 ? replayMatch.black_name : replayMatch.white_name} · ${
-      Math.floor(curMove.i / 15) + 1
-    }행 ${(curMove.i % 15) + 1}열`;
+    const who = curMove.c === 1 ? replayMatch.black_name : replayMatch.white_name;
+    $('turnText').textContent = isChessReplay
+      ? `${who} · ${chess.describeMove(chess.replay(moves, replayStep - 1), curMove)}`
+      : `${who} · ${Math.floor(curMove.i / 15) + 1}행 ${(curMove.i % 15) + 1}열`;
   }
 
   $('undo').textContent = '◀ 이전 수';
@@ -574,9 +784,9 @@ function renderReplaySidebar() {
   $('change').className = 'purple';
   $('change').disabled = false;
 
-  $('score').innerHTML = `⚫ ${escapeHtml(replayMatch.black_name)} vs ${escapeHtml(
+  $('score').innerHTML = `${seat1.icon} ${escapeHtml(replayMatch.black_name)} vs ${escapeHtml(
     replayMatch.white_name
-  )} ⚪`;
+  )} ${seat2.icon}`;
 }
 
 async function place(i, computer = false) {
@@ -742,7 +952,15 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   onlineRoom = nextRoom;
   onlineRole = getPlayerRole(nextRoom, profile.id);
   moves = Array.isArray(nextRoom.moves) ? nextRoom.moves : [];
-  board = rebuildBoard(moves);
+  gameType = nextRoom.game_type || 'omok';
+  if (gameType === 'chess') {
+    chessState = chess.replay(moves);
+    chessFlip = onlineRole.color === 2;
+    if (nextRoom.move_count !== prevMoveCount) chessSelected = null;
+    board = fresh();
+  } else {
+    board = rebuildBoard(moves);
+  }
   turn = nextRoom.turn || 1;
   over = nextRoom.status === 'finished';
   winning = Array.isArray(nextRoom.winning_line) ? nextRoom.winning_line : [];
@@ -752,10 +970,17 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   }
 
   if (moves.length > 0 && nextRoom.status === 'playing') {
-    const last = moves[moves.length - 1];
-    $('message').textContent = `${moves.length}번째 수 · ${Math.floor(last.i / 15) + 1}행 ${(last.i % 15) + 1}열`;
+    if (gameType === 'chess') {
+      $('message').textContent = chessMoveMessage(moves);
+    } else {
+      const last = moves[moves.length - 1];
+      $('message').textContent = `${moves.length}번째 수 · ${Math.floor(last.i / 15) + 1}행 ${(last.i % 15) + 1}열`;
+    }
   } else if (nextRoom.status === 'playing') {
-    $('message').textContent = '대국이 시작되었어요! 검은 돌부터 차례대로 놓아요.';
+    $('message').textContent =
+      gameType === 'chess'
+        ? '대국이 시작되었어요! 백(흰 말)이 먼저 둬요.'
+        : '대국이 시작되었어요! 검은 돌부터 차례대로 놓아요.';
   }
 
   render();
@@ -768,17 +993,28 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
       saveOnlineRoomMatch(nextRoom);
       const winnerName =
         nextRoom.winner === 1
-          ? nextRoom.black_name || '검은 돌'
+          ? nextRoom.black_name || seatInfo(gameType, 1).name
           : nextRoom.winner === 2
-          ? nextRoom.white_name || '흰 돌'
+          ? nextRoom.white_name || seatInfo(gameType, 2).name
           : '무승부';
-      const icon = nextRoom.winner === 1 ? '⚫' : nextRoom.winner === 2 ? '⚪' : '🤝';
-      const subText =
-        nextRoom.winner === 0
-          ? '더 놓을 곳이 없어 무승부가 되었어요.'
-          : nextRoom.finish_reason === 'resign'
-          ? `${escapeHtml(winnerName)} 님이 기권승을 거뒀어요!`
-          : `${escapeHtml(winnerName)} 님이 다섯 알을 완성했어요!`;
+      const icon = nextRoom.winner === 1 || nextRoom.winner === 2 ? seatInfo(gameType, nextRoom.winner).icon : '🤝';
+      let subText;
+      if (gameType === 'chess') {
+        const drawReason = nextRoom.winner === 0 ? chess.gameStatus(chessState).reason : null;
+        subText = escapeHtml(
+          chessResultText({ winner: nextRoom.winner, reason: nextRoom.finish_reason, winnerName })
+        );
+        if (drawReason && chess.DRAW_REASON_TEXT[drawReason]) {
+          subText += `<br><small>(${chess.DRAW_REASON_TEXT[drawReason]})</small>`;
+        }
+      } else {
+        subText =
+          nextRoom.winner === 0
+            ? '더 놓을 곳이 없어 무승부가 되었어요.'
+            : nextRoom.finish_reason === 'resign'
+            ? `${escapeHtml(winnerName)} 님이 기권승을 거뒀어요!`
+            : `${escapeHtml(winnerName)} 님이 다섯 알을 완성했어요!`;
+      }
 
       dialog(
         nextRoom.winner === 0 ? '무승부예요 🤝' : '대국 종료! 🎉',
@@ -1483,10 +1719,11 @@ function renderInviteAlerts() {
     const left = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'invite-text';
-    title.textContent = `⚔️ ${inv.from_name} 님이 오목 대국을 신청했어요!`;
+    const incomingGame = getGame(inv.game_type);
+    title.textContent = `⚔️ ${inv.from_name} 님이 ${incomingGame.icon} ${incomingGame.label} 대국을 신청했어요!`;
     const sub = document.createElement('div');
     sub.className = 'invite-sub';
-    sub.textContent = '수락하면 바로 오목판이 열리고 대국이 시작돼요.';
+    sub.textContent = `수락하면 바로 ${incomingGame.label}판이 열리고 대국이 시작돼요.`;
     left.append(title, sub);
 
     const actions = document.createElement('div');
@@ -1514,7 +1751,7 @@ function renderInviteAlerts() {
     const left = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'invite-text';
-    title.textContent = `⏳ ${inv.to_name} 님에게 대국을 신청했어요…`;
+    title.textContent = `⏳ ${inv.to_name} 님에게 ${getGame(inv.game_type).label} 대국을 신청했어요…`;
     const sub = document.createElement('div');
     sub.className = 'invite-sub';
     sub.textContent = '상대방이 수락하면 자동으로 대국 화면으로 이동해요.';
@@ -1713,7 +1950,7 @@ function buildPlayerCard(p, outgoingToIds, incomingFromMap) {
     const reqBtn = document.createElement('button');
     const hiddenTeacher = isTeacher && !teacherVisible;
     reqBtn.className = (hiddenTeacher ? 'taupe' : 'green') + ' tiny-btn';
-    reqBtn.textContent = hiddenTeacher ? '🙈 보이기 켜고 신청' : '⚔️ 대국 신청';
+    reqBtn.textContent = hiddenTeacher ? '🙈 보이기 켜고 신청' : `⚔️ ${getGame(inviteGame).label} 신청`;
     reqBtn.disabled = !hasName || !onlineSettings.online_enabled || hiddenTeacher;
     reqBtn.onclick = () => handleSendInvite(p, reqBtn);
     btnRow.append(reqBtn);
@@ -1751,13 +1988,15 @@ function buildMatchCard(m) {
   names.className = 'match-names';
   const black = document.createElement('span');
   black.className = 'match-player';
-  black.textContent = `⚫ ${label(m.black_player_id, m.black_name, '검은 돌')}`;
+  const seat1 = seatInfo(m.game_type, 1);
+  const seat2 = seatInfo(m.game_type, 2);
+  black.textContent = `${seat1.icon} ${label(m.black_player_id, m.black_name, seat1.name)}`;
   const vs = document.createElement('span');
   vs.className = 'match-vs';
   vs.textContent = 'vs';
   const white = document.createElement('span');
   white.className = 'match-player';
-  white.textContent = `⚪ ${label(m.white_player_id, m.white_name, '흰 돌')}`;
+  white.textContent = `${seat2.icon} ${label(m.white_player_id, m.white_name, seat2.name)}`;
   names.append(black, vs, white);
 
   const btnRow = document.createElement('div');
@@ -1790,8 +2029,8 @@ function buildMatchCard(m) {
 function confirmTeacherCloseRoom(m) {
   dialog(
     '이 대국을 종료할까요?',
-    `<p>⚫ <b>${escapeHtml(m.black_name || '검은 돌')}</b> vs ⚪ <b>${escapeHtml(
-      m.white_name || '흰 돌'
+    `<p>${getGame(m.game_type).label}: <b>${escapeHtml(m.black_name || '선수 1')}</b> vs <b>${escapeHtml(
+      m.white_name || '선수 2'
     )}</b> 대국이 종료되고, 두 학생 모두 대기실로 돌아가요.</p>`,
     [
       ['취소', () => {}],
@@ -1818,19 +2057,21 @@ async function handleSendInvite(targetPlayer, btn) {
   }
 
   btn.disabled = true;
-  $('lobbyMessage').textContent = `${targetPlayer.name} 님에게 대국을 신청하고 있어요…`;
+  const gameLabel = getGame(inviteGame).label;
+  $('lobbyMessage').textContent = `${targetPlayer.name} 님에게 ${gameLabel} 대국을 신청하고 있어요…`;
   try {
     const created = await sendMatchInvite({
       fromId: profile.id,
       fromName: myName,
       toId: targetPlayer.player_id,
       toName: targetPlayer.name,
+      gameType: inviteGame,
     });
     pendingInvites = [
       created,
       ...pendingInvites.filter((x) => x.from_player_id !== profile.id),
     ];
-    $('lobbyMessage').textContent = `⚔️ ${targetPlayer.name} 님에게 대국을 신청했어요! 수락하면 바로 시작해요.`;
+    $('lobbyMessage').textContent = `⚔️ ${targetPlayer.name} 님에게 ${gameLabel} 대국을 신청했어요! 수락하면 바로 시작해요.`;
     renderInviteAlerts();
     renderRoster();
   } catch (err) {
@@ -1985,9 +2226,27 @@ async function loadHistory() {
 function renderHistoryContent() {
   const box = $('historyContent');
   if (historyTab === 'rank') {
-    const rows = computeLeaderboard(historyCache);
+    // One ranking per game: chess results never mix into the omok ranking
+    const picker = document.createElement('div');
+    picker.className = 'rank-games game-picker';
+    for (const id of GAME_ORDER) {
+      const g = getGame(id);
+      const b = document.createElement('button');
+      b.textContent = `${g.icon} ${g.label} 랭킹`;
+      b.classList.toggle('selected', id === rankGame);
+      b.setAttribute('aria-pressed', String(id === rankGame));
+      b.onclick = () => {
+        rankGame = id;
+        renderHistoryContent();
+      };
+      picker.append(b);
+    }
+    const rows = computeLeaderboard(historyCache.filter((m) => (m.game_type || 'omok') === rankGame));
     if (!rows.length) {
-      box.innerHTML = '<p class="muted">아직 저장된 온라인 대결 기록이 없어요. 친구와 첫 판을 둬 보세요!</p>';
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = `아직 저장된 온라인 ${getGame(rankGame).label} 기록이 없어요. 친구와 첫 판을 둬 보세요!`;
+      box.replaceChildren(picker, empty);
       return;
     }
     const table = document.createElement('table');
@@ -2008,7 +2267,7 @@ function renderHistoryContent() {
       `;
       tbody.append(tr);
     });
-    box.replaceChildren(table);
+    box.replaceChildren(picker, table);
     return;
   }
 
@@ -2034,7 +2293,7 @@ function renderHistoryContent() {
     pill.className = 'mode-pill ' + m.mode;
     pill.textContent =
       m.mode === 'online'
-        ? '🌐 온라인'
+        ? `🌐 온라인 ${getGame(m.game_type).label}`
         : m.mode === 'ai'
         ? `🤖 컴퓨터 ${AI_SHORT[m.ai_level ?? 0]}`
         : '👫 짝과 대결';
@@ -2046,6 +2305,8 @@ function renderHistoryContent() {
         ? '🤝 무승부'
         : m.reason === 'resign'
         ? `🏳️ ${m.winner_name} 기권승`
+        : m.reason === 'checkmate'
+        ? `♚ ${m.winner_name} 체크메이트 승`
         : `🎉 ${m.winner_name} 승`;
 
     const timeSpan = document.createElement('span');
@@ -2056,7 +2317,7 @@ function renderHistoryContent() {
 
     const players = document.createElement('div');
     players.className = 'match-players';
-    players.textContent = `⚫ ${m.black_name} vs ⚪ ${m.white_name}`;
+    players.textContent = `${seatInfo(m.game_type, 1).icon} ${m.black_name} vs ${seatInfo(m.game_type, 2).icon} ${m.white_name}`;
 
     const meta = document.createElement('div');
     meta.className = 'match-meta';
@@ -2137,7 +2398,11 @@ function startReplay(match) {
   moves = Array.isArray(match.moves) ? match.moves : [];
   winning = Array.isArray(match.winning_line) ? match.winning_line : [];
   replayStep = moves.length;
-  board = rebuildBoard(moves, replayStep);
+  gameType = match.game_type || 'omok';
+  chessFlip = false;
+  chessSelected = null;
+  if (gameType === 'chess') chessState = chess.replay(moves, replayStep);
+  board = gameType === 'chess' ? fresh() : rebuildBoard(moves, replayStep);
   over = true;
   turn = 1;
   show('game');
@@ -2148,7 +2413,8 @@ function startReplay(match) {
 function setReplayStep(next) {
   if (mode !== 'replay') return;
   replayStep = Math.max(0, Math.min(moves.length, next));
-  board = rebuildBoard(moves, replayStep);
+  if (gameType === 'chess') chessState = chess.replay(moves, replayStep);
+  else board = rebuildBoard(moves, replayStep);
   tone();
   render();
 }
@@ -2207,6 +2473,26 @@ $('saveNickBtn').onclick = async () => {
 $('nicknameInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('saveNickBtn').click();
 });
+
+// Game picker for invites
+function renderGamePicker() {
+  document.querySelectorAll('[data-game]').forEach((b) => {
+    const on = b.dataset.game === inviteGame;
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+document.querySelectorAll('[data-game]').forEach((btn) => {
+  btn.onclick = () => {
+    inviteGame = btn.dataset.game;
+    try {
+      localStorage.setItem(INVITE_GAME_KEY, inviteGame);
+    } catch {}
+    renderGamePicker();
+    renderRoster();
+  };
+});
+renderGamePicker();
 
 // Roster filters
 document.querySelectorAll('[data-rfilter]').forEach((btn) => {

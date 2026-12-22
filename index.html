@@ -142,6 +142,11 @@
             <button data-rfilter="playing">🔥 대국 중</button>
           </div>
         </div>
+        <div class="game-picker" role="group" aria-label="신청할 게임">
+          <span class="game-picker-label">신청할 게임</span>
+          <button data-game="omok" class="selected">⚫ 오목</button>
+          <button data-game="chess">♞ 체스</button>
+        </div>
         <div id="rosterGrid" class="roster-grid">
           <p class="muted">접속 명단을 불러오는 중…</p>
         </div>
@@ -154,6 +159,7 @@
     <div class="boardwrap">
       <div class="boardrim">
         <div id="board" role="grid" aria-label="15 곱하기 15 오목판"></div>
+        <div id="chessBoard" class="chess-board" role="grid" aria-label="8 곱하기 8 체스판" hidden></div>
       </div>
       <p id="boardCaption" class="boardcaption">가로 · 세로 · 대각선, 다섯 알을 이어 보세요.</p>
     </div>

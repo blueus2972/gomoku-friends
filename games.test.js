@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GAMES, DEFAULT_GAME, getGame, gameBadge } from './games.js';
+import { GAMES, DEFAULT_GAME, GAME_ORDER, getGame, gameBadge, seatInfo } from './games.js';
 
-test('game registry falls back to omok and hides the badge while only one game exists', () => {
+test('game registry lists omok and chess with seat labels', () => {
   assert.equal(DEFAULT_GAME, 'omok');
-  assert.equal(getGame('omok').label, '오목');
+  assert.deepEqual(GAME_ORDER, ['omok', 'chess']);
   assert.equal(getGame('unknown').id, 'omok');
   assert.equal(typeof getGame('omok').rules.winningLine, 'function');
-  assert.equal(Object.keys(GAMES).length, 1);
-  assert.equal(gameBadge('omok'), '');
+  assert.equal(typeof getGame('chess').rules.legalMoves, 'function');
+  assert.equal(Object.keys(GAMES).length, 2);
+  assert.equal(gameBadge('chess'), '♞ 체스');
+  assert.equal(seatInfo('chess', 1).short, '백');
+  assert.equal(seatInfo('omok', 1).short, '흑');
 });

@@ -6,6 +6,7 @@ const ASSETS = [
   'app.js',
   'engine.js',
   'games.js',
+  'chess.js',
   'config.js',
   'online-helpers.js',
   'online.js',

@@ -613,13 +613,15 @@ export async function unsubscribeRoom() {
 
 // All in-match changes go through the server function game_room_action, which checks that
 // this device really is a player of the room, that it is its turn, and that the board is current.
-export async function submitOnlineMove({ room, color, nextMoves, winning, isDraw }) {
+// result/reason let games other than omok (chess) report checkmate, stalemate and other draws
+export async function submitOnlineMove({ room, color, nextMoves, winning, isDraw, result, reason }) {
   const isWin = Boolean(winning && winning.length > 0);
   const move = nextMoves[nextMoves.length - 1];
   const res = await callRoomAction(room, 'move', {
     expected_move_count: room.move_count,
     move: { ...move, c: color },
-    result: isWin ? 'win' : isDraw ? 'draw' : null,
+    result: result !== undefined ? result : isWin ? 'win' : isDraw ? 'draw' : null,
+    reason: reason || null,
     winning_line: isWin ? winning : [],
   });
   if (!res.applied) {
@@ -710,7 +712,7 @@ export async function fetchMatchHistory({ mode = 'all', limit = 40 } = {}) {
   let query = sb
     .from('gomoku_matches')
     .select(
-      'id,mode,room_code,round_no,black_name,white_name,winner,winner_name,reason,move_count,moves,winning_line,ai_level,played_at'
+      'id,mode,game_type,room_code,round_no,black_name,white_name,winner,winner_name,reason,move_count,moves,winning_line,ai_level,played_at'
     )
     .order('played_at', { ascending: false })
     .limit(limit);
