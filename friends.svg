@@ -1,1 +1,101 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 290"><defs><radialGradient id="b" cx=".3" cy=".2"><stop stop-color="#666574"/><stop offset="1" stop-color="#242331"/></radialGradient><radialGradient id="w" cx=".3" cy=".2"><stop stop-color="#fff"/><stop offset="1" stop-color="#eee6e0"/></radialGradient><filter id="s"><feDropShadow dx="0" dy="10" stdDeviation="7" flood-color="#876541" flood-opacity=".17"/></filter><pattern id="g" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#9b6837" stroke-width="1.2"/></pattern></defs><g filter="url(#s)"><ellipse cx="300" cy="255" rx="218" ry="17" fill="#dbbb8a" opacity=".25"/><g transform="translate(183 109) rotate(8 117 70)"><rect x="0" y="10" width="240" height="140" rx="18" fill="#bf8048"/><rect width="240" height="140" rx="18" fill="#f1c17d"/><rect x="20" y="15" width="200" height="105" fill="url(#g)"/><g fill="#30303b"><circle cx="95" cy="65" r="9"/><circle cx="145" cy="90" r="9"/><circle cx="120" cy="40" r="9"/></g><g fill="#fffbef"><circle cx="120" cy="65" r="9"/><circle cx="170" cy="65" r="9"/><circle cx="95" cy="90" r="9"/></g></g><g transform="translate(112 32) rotate(-12 60 60)"><ellipse cx="65" cy="129" rx="45" ry="12" fill="#282634"/><ellipse cx="65" cy="66" rx="65" ry="63" fill="url(#b)"/><ellipse cx="28" cy="35" rx="10" ry="19" fill="#fff" opacity=".3" transform="rotate(40 28 35)"/><ellipse cx="47" cy="66" rx="10" ry="13" fill="white"/><ellipse cx="88" cy="66" rx="10" ry="13" fill="white"/><ellipse cx="50" cy="68" rx="5" ry="8" fill="#292332"/><ellipse cx="91" cy="68" rx="5" ry="8" fill="#292332"/><ellipse cx="33" cy="88" rx="13" ry="7" fill="#ed8f9c"/><ellipse cx="101" cy="88" rx="13" ry="7" fill="#ed8f9c"/><path d="M57 88Q68 105 78 88" fill="#f493a4" stroke="#191724" stroke-width="3"/><ellipse cx="131" cy="94" rx="18" ry="11" fill="#292735" transform="rotate(-30 131 94)"/></g><g transform="translate(388 40) rotate(12 60 60)"><ellipse cx="60" cy="128" rx="42" ry="11" fill="#dfd6d0"/><ellipse cx="60" cy="65" rx="62" ry="61" fill="url(#w)"/><ellipse cx="40" cy="64" rx="8" ry="12" fill="#3a2e2e"/><ellipse cx="81" cy="64" rx="8" ry="12" fill="#3a2e2e"/><circle cx="42" cy="60" r="3" fill="white"/><circle cx="83" cy="60" r="3" fill="white"/><ellipse cx="24" cy="84" rx="13" ry="7" fill="#f0a5ae"/><ellipse cx="97" cy="84" rx="13" ry="7" fill="#f0a5ae"/><path d="M51 87Q61 104 72 87" fill="#ed9aa3" stroke="#705052" stroke-width="3"/><ellipse cx="0" cy="101" rx="18" ry="11" fill="#f9f2e9" transform="rotate(25 0 101)"/></g></g><g fill="#f5c659" stroke="#dda340" stroke-width="2"><path d="m300 20 5 12 13 1-10 9 3 13-11-7-11 7 3-13-10-9 13-1z"/><path d="m77 85 4 9 10 1-8 7 2 10-8-5-9 5 3-10-8-7 10-1z"/><path d="m536 134 4 9 10 1-8 7 2 10-8-5-9 5 3-10-8-7 10-1z"/></g><g stroke="#efbf56" stroke-width="5" stroke-linecap="round"><path d="m270 66-9-12m26 4-2-15m180-20 7-12m9 23 13-6"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 290">
+  <defs>
+    <radialGradient id="b" cx=".3" cy=".2"><stop stop-color="#666574"/><stop offset="1" stop-color="#242331"/></radialGradient>
+    <radialGradient id="w" cx=".3" cy=".2"><stop stop-color="#fff"/><stop offset="1" stop-color="#eee6e0"/></radialGradient>
+    <linearGradient id="wood" x1="0" x2="1"><stop stop-color="#b5793c"/><stop offset=".5" stop-color="#e3b06e"/><stop offset="1" stop-color="#b5793c"/></linearGradient>
+    <filter id="s"><feDropShadow dx="0" dy="9" stdDeviation="6" flood-color="#876541" flood-opacity=".18"/></filter>
+    <g id="happy">
+      <ellipse cx="-17" cy="0" rx="7" ry="10" fill="#3a2e2e"/>
+      <ellipse cx="17" cy="0" rx="7" ry="10" fill="#3a2e2e"/>
+      <circle cx="-15" cy="-4" r="2.6" fill="#fff"/>
+      <circle cx="19" cy="-4" r="2.6" fill="#fff"/>
+      <ellipse cx="-31" cy="16" rx="10" ry="6" fill="#f0a5ae"/>
+      <ellipse cx="31" cy="16" rx="10" ry="6" fill="#f0a5ae"/>
+      <path d="M-9 17Q0 31 9 17" fill="#ed9aa3" stroke="#705052" stroke-width="2.6"/>
+    </g>
+  </defs>
+
+  <ellipse cx="300" cy="258" rx="250" ry="16" fill="#dbbb8a" opacity=".28"/>
+
+  <g filter="url(#s)">
+    <!-- 오목: 검은 돌 -->
+    <g transform="translate(92 168) rotate(-10)">
+      <ellipse cx="0" cy="76" rx="40" ry="10" fill="#282634"/>
+      <ellipse cx="0" cy="20" rx="58" ry="56" fill="url(#b)"/>
+      <ellipse cx="-30" cy="-8" rx="9" ry="17" fill="#fff" opacity=".3" transform="rotate(40 -30 -8)"/>
+      <ellipse cx="-17" cy="20" rx="9" ry="12" fill="#fff"/>
+      <ellipse cx="19" cy="20" rx="9" ry="12" fill="#fff"/>
+      <ellipse cx="-14" cy="22" rx="4.5" ry="7" fill="#292332"/>
+      <ellipse cx="22" cy="22" rx="4.5" ry="7" fill="#292332"/>
+      <ellipse cx="-32" cy="40" rx="11" ry="6" fill="#ed8f9c"/>
+      <ellipse cx="34" cy="40" rx="11" ry="6" fill="#ed8f9c"/>
+      <path d="M-8 40Q2 55 12 40" fill="#f493a4" stroke="#191724" stroke-width="2.6"/>
+      <!-- 작은 흰 돌 친구 -->
+      <g transform="translate(52 66)">
+        <ellipse cx="0" cy="10" rx="17" ry="5" fill="#dfd6d0"/>
+        <circle cx="0" cy="0" r="16" fill="url(#w)" stroke="#e4d8cf"/>
+      </g>
+    </g>
+
+    <!-- 체스: 폰 -->
+    <g transform="translate(232 150) rotate(-4)">
+      <ellipse cx="0" cy="96" rx="50" ry="13" fill="#d9cfc6"/>
+      <rect x="-48" y="76" width="96" height="22" rx="11" fill="#efe6dd"/>
+      <path d="M-30 80Q-22 40 -18 22H18Q22 40 30 80Z" fill="url(#w)" stroke="#e2d6cc" stroke-width="2"/>
+      <ellipse cx="0" cy="22" rx="32" ry="9" fill="#f4ece4" stroke="#e2d6cc" stroke-width="2"/>
+      <circle cx="0" cy="-16" r="38" fill="url(#w)" stroke="#e8ddd4" stroke-width="2"/>
+      <use href="#happy" x="0" y="-16"/>
+    </g>
+
+    <!-- 장기: 한(차) 말 -->
+    <g transform="translate(372 160) rotate(5)">
+      <ellipse cx="0" cy="78" rx="52" ry="12" fill="#c9a77d" opacity=".55"/>
+      <polygon points="-28,-66 28,-66 66,-28 66,28 28,66 -28,66 -66,28 -66,-28" fill="#e7b98a" transform="translate(0 8)"/>
+      <polygon points="-28,-66 28,-66 66,-28 66,28 28,66 -28,66 -66,28 -66,-28" fill="#fff6e8" stroke="#c0392b" stroke-width="6" stroke-linejoin="round"/>
+      <polygon points="-22,-54 22,-54 54,-22 54,22 22,54 -22,54 -54,22 -54,-22" fill="none" stroke="#e8a59c" stroke-width="2.5"/>
+      <text x="0" y="-22" font-size="26" font-weight="900" text-anchor="middle" fill="#c0392b" font-family="sans-serif">차</text>
+      <use href="#happy" x="0" y="14"/>
+      <!-- 초록 졸 친구 -->
+      <g transform="translate(-58 58) rotate(-12)">
+        <polygon points="-11,-26 11,-26 26,-11 26,11 11,26 -11,26 -26,11 -26,-11" fill="#fff6e8" stroke="#1f7a4d" stroke-width="4"/>
+        <text x="0" y="7" font-size="17" font-weight="900" text-anchor="middle" fill="#1f7a4d" font-family="sans-serif">졸</text>
+      </g>
+    </g>
+
+    <!-- 윷놀이: 윷가락 -->
+    <g transform="translate(508 160)">
+      <ellipse cx="0" cy="86" rx="62" ry="12" fill="#c9a77d" opacity=".5"/>
+      <!-- 누워 있는 윷가락 -->
+      <g transform="translate(-30 78) rotate(-8)">
+        <rect x="-50" y="-9" width="100" height="18" rx="9" fill="url(#wood)"/>
+      </g>
+      <g transform="translate(26 82) rotate(6)">
+        <rect x="-46" y="-9" width="92" height="18" rx="9" fill="#f6e3c3" stroke="#b5793c" stroke-width="2.5"/>
+        <path d="M-30 -4l8 8m0-8l-8 8M-4 -4l8 8m0-8l-8 8M22 -4l8 8m0-8l-8 8" stroke="#b5793c" stroke-width="2.2" stroke-linecap="round"/>
+      </g>
+      <!-- 서 있는 윷가락 친구 -->
+      <g transform="rotate(10)">
+        <rect x="-30" y="-74" width="60" height="150" rx="30" fill="url(#wood)"/>
+        <rect x="-30" y="-74" width="60" height="150" rx="30" fill="none" stroke="#9a6430" stroke-width="2.5"/>
+        <path d="M-14 46l10 10m0-10l-10 10M4 46l10 10m0-10l-10 10" stroke="#8a5a2b" stroke-width="2.4" stroke-linecap="round"/>
+        <g transform="translate(0 -24) scale(.72)">
+          <use href="#happy"/>
+        </g>
+      </g>
+      <!-- 던지는 중인 윷가락 -->
+      <g transform="translate(-52 -54) rotate(-38)">
+        <rect x="-8" y="-34" width="16" height="68" rx="8" fill="url(#wood)"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- 반짝이 -->
+  <g fill="#f5c659" stroke="#dda340" stroke-width="2">
+    <path d="m300 18 5 12 13 1-10 9 3 13-11-7-11 7 3-13-10-9 13-1z"/>
+    <path d="m32 70 4 9 10 1-8 7 2 10-8-5-9 5 3-10-8-7 10-1z"/>
+    <path d="m568 40 4 9 10 1-8 7 2 10-8-5-9 5 3-10-8-7 10-1z"/>
+  </g>
+  <g stroke="#efbf56" stroke-width="5" stroke-linecap="round" fill="none">
+    <path d="m160 60-8-12m24 2-2-15m262-6 7-12m9 23 13-6"/>
+  </g>
+</svg>
