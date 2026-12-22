@@ -193,7 +193,24 @@ input:focus{border-color:#4bafeb}
 .chess-cell .coord.file{bottom:1px;right:4px}
 .chess-cell.light .coord{color:#9b6b3c}
 .chess-cell.dark .coord{color:#fbeed8}
-.rank-games{display:flex;gap:8px;margin-bottom:12px}
+.rank-games{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+#janggiBoard[hidden]{display:none}
+.janggi-board{position:relative;display:grid;gap:0;padding:0;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(10,1fr);aspect-ratio:9/10;background:#e9c58a;border-radius:6px;box-shadow:0 0 0 3px #8a5a2b}
+.janggi-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.janggi-lines line{stroke:#6b4320;stroke-width:1.5px;vector-effect:non-scaling-stroke;stroke-linecap:round}
+.janggi-cell{position:relative;padding:0!important;margin:0;background:transparent!important;border-radius:50%!important;box-shadow:none!important;min-width:0;display:flex;align-items:center;justify-content:center;touch-action:manipulation;z-index:1}
+.janggi-cell.last::before{content:'';position:absolute;inset:8%;border-radius:50%;background:#f7d14a66}
+.janggi-cell.selected .janggi-piece{box-shadow:0 0 0 4px #3c8fdc}
+.janggi-cell.check .janggi-piece{box-shadow:0 0 0 4px #ff5a4a;}
+.janggi-cell.target::after{content:'';position:absolute;width:30%;height:30%;border-radius:50%;background:#2f6e4b88}
+.janggi-cell.capture::after{content:'';position:absolute;inset:2%;border-radius:50%;border:4px solid #2f6e4b99}
+.janggi-piece{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;border-radius:28%;background:#fffaf0;border:2px solid currentColor;font-weight:900;line-height:1;user-select:none;box-shadow:0 2px 3px #0004}
+.janggi-piece{aspect-ratio:1;height:auto!important;max-height:94%;box-sizing:border-box}
+.janggi-piece.big{width:92%;font-size:clamp(14px,3.4vw,26px)}
+.janggi-piece.mid{width:80%;font-size:clamp(13px,3vw,23px)}
+.janggi-piece.small{width:64%;font-size:clamp(11px,2.5vw,19px)}
+.janggi-piece.cho{color:#1f7a4d}
+.janggi-piece.han{color:#c0392b}
 .cell{position:relative;padding:0;margin:0;background:transparent;border-radius:0;aspect-ratio:1;min-width:0;touch-action:manipulation}
 .cell:hover{filter:none;transform:none;background:#fff2}
 .cell:active{transform:none}
@@ -330,3 +347,4 @@ dialog ol{padding-left:20px}
   .lobby,.history{padding:20px 14px 50px}
   .lobby-head h2{font-size:28px}
 }
+

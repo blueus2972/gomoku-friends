@@ -10,6 +10,7 @@ import {
 } from './online-helpers.js';
 import { gameBadge, getGame, seatInfo, GAME_ORDER } from './games.js';
 import * as chess from './chess.js';
+import * as janggi from './janggi.js';
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -64,10 +65,14 @@ let stats = { ai: [0, 0], pvp: [0, 0] };
 let session = null;
 let screen = 'home';
 let winning = [];
-let gameType = 'omok'; // game shown on the board: 'omok' | 'chess'
-let chessState = chess.initialState();
-let chessSelected = null;
-let chessFlip = false; // black player sees the board from black's side
+let gameType = 'omok'; // game shown on the board: 'omok' | 'chess' | 'janggi'
+// Chess and janggi share one "move a piece" screen; gameRules() gives the current game's rules module
+const PIECE_GAMES = ['chess', 'janggi'];
+const isPieceGame = (type = gameType) => PIECE_GAMES.includes(type);
+const gameRules = (type = gameType) => (type === 'janggi' ? janggi : chess);
+let pieceState = chess.initialState();
+let pieceSelected = null;
+let pieceFlip = false; // black player sees the board from black's side
 
 // Online Arena & Teacher state
 let profile = getPlayerProfile();
@@ -298,37 +303,104 @@ const chessCells = Array.from({ length: 64 }, (_, d) => {
   const b = document.createElement('button');
   b.className = 'chess-cell';
   b.setAttribute('role', 'gridcell');
-  b.onclick = () => onChessCellClick(chessFlip ? 63 - d : d);
+  b.onclick = () => onPieceCellClick(pieceFlip ? 63 - d : d);
   return b;
 });
 $('chessBoard').append(...chessCells);
 
-function myChessTurn() {
+// ===== Janggi board (9 x 10 intersections) =====
+// Lines are drawn once in SVG; each intersection is a button laid over it.
+{
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 9 10');
+  svg.setAttribute('class', 'janggi-lines');
+  // stretch with the grid so every line passes through the middle of a cell
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const line = (x1, y1, x2, y2) => {
+    const l = document.createElementNS(NS, 'line');
+    Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v + 0.5));
+    svg.append(l);
+  };
+  for (let r = 0; r < 10; r++) line(0, r, 8, r);
+  for (let c = 0; c < 9; c++) line(c, 0, c, 9);
+  for (const top of [0, 7]) {
+    line(3, top, 5, top + 2);
+    line(5, top, 3, top + 2);
+  }
+  $('janggiBoard').append(svg);
+}
+const janggiCells = Array.from({ length: 90 }, (_, d) => {
+  const b = document.createElement('button');
+  b.className = 'janggi-cell';
+  b.setAttribute('role', 'gridcell');
+  b.onclick = () => onPieceCellClick(pieceFlip ? 89 - d : d);
+  return b;
+});
+$('janggiBoard').append(...janggiCells);
+
+function renderJanggiBoard() {
+  const st = pieceState;
+  const canMove = myPieceTurn();
+  const targets = new Set();
+  if (canMove && pieceSelected != null) {
+    for (const m of janggi.legalMovesFrom(st, pieceSelected)) targets.add(m.to);
+  }
+  const checkSq = janggi.isInCheck(st) ? janggi.findKing(st.board, st.turn) : -1;
+  const last = st.lastMove;
+  // The flipped board is drawn upside down, so the SVG lines (symmetric) need no change
+
+  janggiCells.forEach((b, d) => {
+    const sq = pieceFlip ? 89 - d : d;
+    const piece = st.board[sq];
+    b.className = 'janggi-cell';
+    b.classList.toggle('selected', sq === pieceSelected);
+    b.classList.toggle('target', targets.has(sq) && !piece);
+    b.classList.toggle('capture', targets.has(sq) && Boolean(piece));
+    b.classList.toggle('last', Boolean(last && (last.from === sq || last.to === sq)));
+    b.classList.toggle('check', sq === checkSq);
+    b.replaceChildren();
+    if (piece) {
+      const s = document.createElement('span');
+      const size = piece[1] === 'K' ? 'big' : piece[1] === 'A' || piece[1] === 'P' ? 'small' : 'mid';
+      s.className = `janggi-piece ${piece[0] === 'c' ? 'cho' : 'han'} ${size}`;
+      s.textContent = janggi.pieceLabel(piece);
+      b.append(s);
+    }
+    const pieceText = piece ? `${janggi.SIDE_NAMES[piece[0]]} ${janggi.pieceName(piece)}` : '빈 자리';
+    b.setAttribute('aria-label', `${janggi.squareName(sq)} ${pieceText}`);
+    const usable = canMove && (targets.has(sq) || (piece && piece[0] === st.turn));
+    b.setAttribute('aria-disabled', String(!usable));
+  });
+}
+
+function myPieceTurn() {
   return (
     mode === 'online' &&
-    gameType === 'chess' &&
+    isPieceGame() &&
     isMyOnlineTurn() &&
-    chessState.turn === chess.seatSide(onlineRole.color)
+    pieceState.turn === gameRules().seatSide(onlineRole.color)
   );
 }
 
 function renderChessBoard() {
-  const st = chessState;
-  const canMove = myChessTurn();
+  const st = pieceState;
+  const canMove = myPieceTurn();
   const targets = new Map();
-  if (canMove && chessSelected != null) {
-    for (const m of chess.legalMovesFrom(st, chessSelected)) targets.set(m.to, m);
+  if (canMove && pieceSelected != null) {
+    for (const m of gameRules().legalMovesFrom(st, pieceSelected)) targets.set(m.to, m);
   }
-  const checkSq = chess.isInCheck(st) ? chess.findKing(st.board, st.turn) : -1;
+  const checkSq = gameRules().isInCheck(st) ? gameRules().findKing(st.board, st.turn) : -1;
   const last = st.lastMove;
 
   chessCells.forEach((b, d) => {
-    const sq = chessFlip ? 63 - d : d;
+    const sq = pieceFlip ? 63 - d : d;
     const r = Math.floor(sq / 8);
     const c = sq % 8;
     const piece = st.board[sq];
     b.className = 'chess-cell ' + ((r + c) % 2 ? 'dark' : 'light');
-    b.classList.toggle('selected', sq === chessSelected);
+    b.classList.toggle('selected', sq === pieceSelected);
     b.classList.toggle('target', targets.has(sq) && !piece);
     b.classList.toggle('capture', targets.has(sq) && Boolean(piece));
     b.classList.toggle('last', Boolean(last && (last.from === sq || last.to === sq)));
@@ -338,7 +410,7 @@ function renderChessBoard() {
       const s = document.createElement('span');
       s.className = 'chess-piece ' + (piece[0] === 'w' ? 'white' : 'black');
       // Same solid glyph for both sides; color comes from CSS so white pieces stay readable
-      s.textContent = chess.PIECE_SYMBOLS['b' + piece[1]];
+      s.textContent = gameRules().PIECE_SYMBOLS['b' + piece[1]];
       b.append(s);
     }
     if (d % 8 === 0) {
@@ -350,29 +422,29 @@ function renderChessBoard() {
     if (d >= 56) {
       const s = document.createElement('span');
       s.className = 'coord file';
-      s.textContent = chess.FILES[c];
+      s.textContent = gameRules().FILES[c];
       b.append(s);
     }
-    const pieceText = piece ? `${piece[0] === 'w' ? '흰' : '검은'} ${chess.PIECE_NAMES[piece[1]]}` : '빈 칸';
-    b.setAttribute('aria-label', `${chess.squareName(sq)} ${pieceText}`);
+    const pieceText = piece ? `${piece[0] === 'w' ? '흰' : '검은'} ${gameRules().PIECE_NAMES[piece[1]]}` : '빈 칸';
+    b.setAttribute('aria-label', `${gameRules().squareName(sq)} ${pieceText}`);
     const usable = canMove && (targets.has(sq) || (piece && piece[0] === st.turn));
     b.setAttribute('aria-disabled', String(!usable));
   });
 }
 
-function onChessCellClick(sq) {
-  if (mode !== 'online' || gameType !== 'chess' || $('dialog').open) return;
-  if (!myChessTurn()) return;
-  const st = chessState;
-  const side = chess.seatSide(onlineRole.color);
+function onPieceCellClick(sq) {
+  if (mode !== 'online' || !isPieceGame() || $('dialog').open) return;
+  if (!myPieceTurn()) return;
+  const st = pieceState;
+  const side = gameRules().seatSide(onlineRole.color);
 
-  if (chessSelected != null) {
-    const options = chess.legalMovesFrom(st, chessSelected).filter((m) => m.to === sq);
+  if (pieceSelected != null) {
+    const options = gameRules().legalMovesFrom(st, pieceSelected).filter((m) => m.to === sq);
     if (options.length) {
       if (options[0].promo) {
-        askChessPromotion(chessSelected, sq);
+        askChessPromotion(pieceSelected, sq);
       } else {
-        placeOnlineChess(options[0]);
+        placeOnlinePiece(options[0]);
       }
       return;
     }
@@ -380,20 +452,20 @@ function onChessCellClick(sq) {
 
   const piece = st.board[sq];
   if (piece && piece[0] === side) {
-    chessSelected = sq === chessSelected ? null : sq;
-    if (chessSelected != null && !chess.legalMovesFrom(st, sq).length) {
+    pieceSelected = sq === pieceSelected ? null : sq;
+    if (pieceSelected != null && !gameRules().legalMovesFrom(st, sq).length) {
       $('message').textContent = '이 말은 지금 움직일 수 있는 곳이 없어요.';
     }
   } else {
-    chessSelected = null;
+    pieceSelected = null;
   }
   render();
 }
 
 function askChessPromotion(from, to) {
   const pick = (promo) => {
-    const move = chess.matchMove(chessState, { from, to, promo });
-    if (move) placeOnlineChess(move);
+    const move = gameRules().matchMove(pieceState, { from, to, promo });
+    if (move) placeOnlinePiece(move);
   };
   dialog('폰 승진! 🎉', '<p>폰이 끝까지 갔어요. 어떤 말로 바꿀까요?</p>', [
     ['♞ 나이트', () => pick('n')],
@@ -403,16 +475,16 @@ function askChessPromotion(from, to) {
   ]);
 }
 
-async function placeOnlineChess(move) {
-  if (!myChessTurn()) return;
+async function placeOnlinePiece(move) {
+  if (!myPieceTurn()) return;
   const seat = onlineRole.color;
-  const stored = chess.toStoredMove(move, seat);
-  const next = chess.applyMove(chessState, move);
-  const status = chess.gameStatus(next);
+  const stored = gameRules().toStoredMove(move, seat);
+  const next = gameRules().applyMove(pieceState, move);
+  const status = gameRules().gameStatus(next);
 
   onlineSubmitting = true;
-  chessSelected = null;
-  chessState = next;
+  pieceSelected = null;
+  pieceState = next;
   moves = [...moves, stored];
   tone(status.reason === 'checkmate');
   render();
@@ -436,20 +508,36 @@ async function placeOnlineChess(move) {
   }
 }
 
-function chessMoveMessage(allMoves) {
+function pieceMoveMessage(allMoves) {
   if (!allMoves.length) return '';
-  const before = chess.replay(allMoves, allMoves.length - 1);
+  const before = gameRules().replay(allMoves, allMoves.length - 1);
   const last = allMoves[allMoves.length - 1];
-  const after = chess.replay(allMoves);
-  const check = !after.invalidAt && chess.isInCheck(after) ? ' · 체크!' : '';
-  return `${allMoves.length}번째 수 · ${chess.describeMove(before, last)}${check}`;
+  const after = gameRules().replay(allMoves);
+  const check = !after.invalidAt && gameRules().isInCheck(after) ? ` · ${checkWord()}!` : '';
+  return `${allMoves.length}번째 수 · ${gameRules().describeMove(before, last)}${check}`;
 }
 
-// Result line for a finished chess game (room or saved match)
-function chessResultText({ winner, reason, winnerName }) {
+const checkWord = (type = gameType) => (type === 'janggi' ? '장군' : '체크');
+
+// Result line for a finished chess/janggi game (room or saved match)
+function pieceResultText({ winner, reason, winnerName }) {
   if (reason === 'resign') return `${winnerName} 님이 기권승을 거뒀어요!`;
+  if (gameType === 'janggi') {
+    if (winner === 0) return '무승부예요.';
+    if (reason === 'score') return `${janggi.MOVE_LIMIT}수가 지나 점수로 ${winnerName} 님이 이겼어요!`;
+    return `외통! ${winnerName} 님이 이겼어요!`;
+  }
   if (winner === 0) return reason === 'stalemate' ? '스테일메이트! 둘 곳이 없어 무승부예요.' : '무승부예요.';
   return `체크메이트! ${winnerName} 님이 이겼어요!`;
+}
+
+// Short finish label for records, e.g. "체크메이트", "외통", "점수승"
+function finishLabel(type, reason, winner) {
+  if (reason === 'resign') return '기권승';
+  if (winner === 0) return reason === 'stalemate' && type === 'chess' ? '스테일메이트 무승부' : '무승부';
+  if (type === 'janggi') return reason === 'score' ? '점수승' : '외통';
+  if (type === 'chess') return '체크메이트';
+  return '5목 완성';
 }
 
 function isMyOnlineTurn() {
@@ -464,6 +552,21 @@ function isMyOnlineTurn() {
   );
 }
 
+const BOARD_TEXT = {
+  omok: {
+    hint: '상대의 돌이 네 개 이어졌나요?<br>먼저 막고, 내 기회를 찾아보세요.',
+    caption: '가로 · 세로 · 대각선, 다섯 알을 이어 보세요.',
+  },
+  chess: {
+    hint: '내 킹이 공격받고 있지 않은지 먼저 살펴보세요.<br>말을 잡기 전에, 그 칸이 안전한지도 확인해요.',
+    caption: '말을 누르면 갈 수 있는 칸이 표시돼요. 상대 킹을 체크메이트하면 이겨요!',
+  },
+  janggi: {
+    hint: '포는 다른 말 하나를 넘어서만 움직여요.<br>마·상은 바로 앞이 막히면 못 가요.',
+    caption: '말을 누르면 갈 수 있는 자리가 표시돼요. 상대 궁을 외통으로 몰면 이겨요!',
+  },
+};
+
 function render() {
   const isOnline = mode === 'online';
   const isReplay = mode === 'replay';
@@ -471,17 +574,15 @@ function render() {
   $('onlineBar').hidden = !isOnline;
   $('replayControls').hidden = !isReplay;
 
-  const isChess = gameType === 'chess';
+  const isChess = isPieceGame();
   $('board').hidden = isChess;
-  $('chessBoard').hidden = !isChess;
+  $('chessBoard').hidden = gameType !== 'chess';
+  $('janggiBoard').hidden = gameType !== 'janggi';
   $('showForbidden').closest('label').hidden = isChess;
-  $('hintText').innerHTML = isChess
-    ? '내 킹이 공격받고 있지 않은지 먼저 살펴보세요.<br>말을 잡기 전에, 그 칸이 안전한지도 확인해요.'
-    : '상대의 돌이 네 개 이어졌나요?<br>먼저 막고, 내 기회를 찾아보세요.';
-  $('boardCaption').textContent = isChess
-    ? '말을 누르면 갈 수 있는 칸이 표시돼요. 상대 킹을 체크메이트하면 이겨요!'
-    : '가로 · 세로 · 대각선, 다섯 알을 이어 보세요.';
-  if (isChess) renderChessBoard();
+  $('hintText').innerHTML = BOARD_TEXT[gameType]?.hint || BOARD_TEXT.omok.hint;
+  $('boardCaption').textContent = BOARD_TEXT[gameType]?.caption || BOARD_TEXT.omok.caption;
+  if (gameType === 'chess') renderChessBoard();
+  if (gameType === 'janggi') renderJanggiBoard();
 
   const canShowForbidden =
     !isChess &&
@@ -662,7 +763,7 @@ function renderOnlineSidebar() {
   // Turn box
   const activeTurn = room.turn || 1;
   $('turn').className = 'turn ' + (activeTurn === 1 ? 'black' : 'white');
-  $('avatar').textContent = gameType === 'chess' ? seatInfo(gameType, activeTurn).icon : activeTurn === 1 ? '●' : '○';
+  $('avatar').textContent = isPieceGame() ? seatInfo(gameType, activeTurn).icon : activeTurn === 1 ? '●' : '○';
 
   if (room.status === 'finished') {
     const winText =
@@ -678,18 +779,20 @@ function renderOnlineSidebar() {
         : '☁️ 대국 기록이 Supabase에 저장되었어요!';
   } else {
     const turnOwner = activeTurn === 1 ? blackLabel : whiteLabel;
-    const inCheck = gameType === 'chess' && chess.isInCheck(chessState);
-    const checkNote = inCheck ? ' · ⚠️ 체크!' : '';
+    const inCheck = isPieceGame() && gameRules().isInCheck(pieceState);
+    const checkNote = inCheck ? ` · ⚠️ ${checkWord()}!` : '';
     if (myColor === 0) {
       $('turnTitle').textContent = `${turnOwner} 차례${checkNote}`;
-      $('turnText').textContent = `${seatInfo(gameType, activeTurn).short}이 수를 고르고 있어요`;
+      $('turnText').textContent = `${seatInfo(gameType, activeTurn).short} 쪽이 수를 고르고 있어요`;
     } else if (activeTurn === myColor) {
       $('turnTitle').textContent = onlineSubmitting ? '수 전송 중…' : `내 차례예요!${checkNote}`;
       $('turnText').textContent =
-        gameType === 'chess'
+        isPieceGame()
           ? inCheck
-            ? '킹이 공격받고 있어요! 킹을 지키는 수를 둬야 해요.'
-            : '움직일 말을 누른 뒤, 갈 칸을 눌러요'
+            ? gameType === 'janggi'
+              ? '장군이에요! 궁을 지키는 수를 둬야 해요.'
+              : '킹이 공격받고 있어요! 킹을 지키는 수를 둬야 해요.'
+            : '움직일 말을 누른 뒤, 갈 곳을 눌러요'
           : `${myColor === 1 ? '검은' : '흰'} 돌을 놓을 곳을 눌러요`;
     } else {
       $('turnTitle').textContent = `${turnOwner} 차례예요`;
@@ -742,7 +845,7 @@ function renderReplaySidebar() {
   $('replayNext').disabled = replayStep >= total;
   $('replayLast').disabled = replayStep >= total;
 
-  const isChessReplay = gameType === 'chess';
+  const isChessReplay = isPieceGame();
   const seat1 = seatInfo(gameType, 1);
   const seat2 = seatInfo(gameType, 2);
   const curMove = replayStep > 0 ? moves[replayStep - 1] : null;
@@ -756,22 +859,12 @@ function renderReplaySidebar() {
   } else if (replayStep === total) {
     $('turnTitle').textContent =
       replayMatch.winner === 0 ? '무승부로 종료' : `${replayMatch.winner_name} 승리!`;
-    $('turnText').textContent = `총 ${total}수 · ${
-      replayMatch.reason === 'resign'
-        ? '기권승'
-        : replayMatch.winner === 0
-        ? replayMatch.reason === 'stalemate'
-          ? '스테일메이트 무승부'
-          : '무승부'
-        : isChessReplay
-        ? '체크메이트'
-        : '5목 완성'
-    }`;
+    $('turnText').textContent = `총 ${total}수 · ${finishLabel(gameType, replayMatch.reason, replayMatch.winner)}`;
   } else {
     $('turnTitle').textContent = `${replayStep}번째 수`;
     const who = curMove.c === 1 ? replayMatch.black_name : replayMatch.white_name;
     $('turnText').textContent = isChessReplay
-      ? `${who} · ${chess.describeMove(chess.replay(moves, replayStep - 1), curMove)}`
+      ? `${who} · ${gameRules().describeMove(gameRules().replay(moves, replayStep - 1), curMove)}`
       : `${who} · ${Math.floor(curMove.i / 15) + 1}행 ${(curMove.i % 15) + 1}열`;
   }
 
@@ -956,10 +1049,10 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   onlineRole = getPlayerRole(nextRoom, profile.id);
   moves = Array.isArray(nextRoom.moves) ? nextRoom.moves : [];
   gameType = nextRoom.game_type || 'omok';
-  if (gameType === 'chess') {
-    chessState = chess.replay(moves);
-    chessFlip = onlineRole.color === 2;
-    if (nextRoom.move_count !== prevMoveCount) chessSelected = null;
+  if (isPieceGame()) {
+    pieceState = gameRules().replay(moves);
+    pieceFlip = onlineRole.color === 2;
+    if (nextRoom.move_count !== prevMoveCount) pieceSelected = null;
     board = fresh();
   } else {
     board = rebuildBoard(moves);
@@ -973,15 +1066,17 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   }
 
   if (moves.length > 0 && nextRoom.status === 'playing') {
-    if (gameType === 'chess') {
-      $('message').textContent = chessMoveMessage(moves);
+    if (isPieceGame()) {
+      $('message').textContent = pieceMoveMessage(moves);
     } else {
       const last = moves[moves.length - 1];
       $('message').textContent = `${moves.length}번째 수 · ${Math.floor(last.i / 15) + 1}행 ${(last.i % 15) + 1}열`;
     }
   } else if (nextRoom.status === 'playing') {
     $('message').textContent =
-      gameType === 'chess'
+      gameType === 'janggi'
+        ? '대국이 시작되었어요! 초(초록 말)가 먼저 둬요.'
+        : gameType === 'chess'
         ? '대국이 시작되었어요! 백(흰 말)이 먼저 둬요.'
         : '대국이 시작되었어요! 검은 돌부터 차례대로 놓아요.';
   }
@@ -1002,13 +1097,17 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
           : '무승부';
       const icon = nextRoom.winner === 1 || nextRoom.winner === 2 ? seatInfo(gameType, nextRoom.winner).icon : '🤝';
       let subText;
-      if (gameType === 'chess') {
-        const drawReason = nextRoom.winner === 0 ? chess.gameStatus(chessState).reason : null;
+      if (isPieceGame()) {
+        const endStatus = gameRules().gameStatus(pieceState);
+        const drawReason = nextRoom.winner === 0 ? endStatus.reason : null;
         subText = escapeHtml(
-          chessResultText({ winner: nextRoom.winner, reason: nextRoom.finish_reason, winnerName })
+          pieceResultText({ winner: nextRoom.winner, reason: nextRoom.finish_reason, winnerName })
         );
-        if (drawReason && chess.DRAW_REASON_TEXT[drawReason]) {
-          subText += `<br><small>(${chess.DRAW_REASON_TEXT[drawReason]})</small>`;
+        if (drawReason && gameRules().DRAW_REASON_TEXT[drawReason]) {
+          subText += `<br><small>(${gameRules().DRAW_REASON_TEXT[drawReason]})</small>`;
+        }
+        if (nextRoom.finish_reason === 'score' && endStatus.scores) {
+          subText += `<br><small>(초 ${endStatus.scores.c}점 · 한 ${endStatus.scores.h}점, 한은 덤 ${janggi.HAN_BONUS}점 포함)</small>`;
         }
       } else {
         subText =
@@ -2309,7 +2408,9 @@ function renderHistoryContent() {
         : m.reason === 'resign'
         ? `🏳️ ${m.winner_name} 기권승`
         : m.reason === 'checkmate'
-        ? `♚ ${m.winner_name} 체크메이트 승`
+        ? `${seatInfo(m.game_type, m.winner).icon} ${m.winner_name} ${m.game_type === 'janggi' ? '외통' : '체크메이트'} 승`
+        : m.reason === 'score'
+        ? `🧮 ${m.winner_name} 점수 승`
         : `🎉 ${m.winner_name} 승`;
 
     const timeSpan = document.createElement('span');
@@ -2402,10 +2503,10 @@ function startReplay(match) {
   winning = Array.isArray(match.winning_line) ? match.winning_line : [];
   replayStep = moves.length;
   gameType = match.game_type || 'omok';
-  chessFlip = false;
-  chessSelected = null;
-  if (gameType === 'chess') chessState = chess.replay(moves, replayStep);
-  board = gameType === 'chess' ? fresh() : rebuildBoard(moves, replayStep);
+  pieceFlip = false;
+  pieceSelected = null;
+  if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
+  board = isPieceGame() ? fresh() : rebuildBoard(moves, replayStep);
   over = true;
   turn = 1;
   show('game');
@@ -2416,7 +2517,7 @@ function startReplay(match) {
 function setReplayStep(next) {
   if (mode !== 'replay') return;
   replayStep = Math.max(0, Math.min(moves.length, next));
-  if (gameType === 'chess') chessState = chess.replay(moves, replayStep);
+  if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
   else board = rebuildBoard(moves, replayStep);
   tone();
   render();

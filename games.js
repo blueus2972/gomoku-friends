@@ -2,6 +2,7 @@
 // plus its own rules module; the lobby, invites, roster and records are shared by all of them.
 import * as omokRules from './engine.js';
 import * as chessRules from './chess.js';
+import * as janggiRules from './janggi.js';
 
 export const GAMES = {
   omok: {
@@ -29,10 +30,23 @@ export const GAMES = {
     },
     pieceWord: '말',
   },
+  janggi: {
+    id: 'janggi',
+    label: '장기',
+    icon: '🐎',
+    players: 2,
+    rules: janggiRules,
+    // 초 (seat 1) moves first, 한 (seat 2) gets 1.5 bonus points
+    seats: {
+      1: { icon: '🟢', name: '초(초록 말)', short: '초' },
+      2: { icon: '🔴', name: '한(빨간 말)', short: '한' },
+    },
+    pieceWord: '말',
+  },
 };
 
 export const DEFAULT_GAME = 'omok';
-export const GAME_ORDER = ['omok', 'chess'];
+export const GAME_ORDER = ['omok', 'chess', 'janggi'];
 
 export function getGame(type) {
   return GAMES[type] || GAMES[DEFAULT_GAME];
