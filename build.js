@@ -14,7 +14,7 @@ const ASSETS = [
   'config.js',
   'online-helpers.js',
   'online.js',
-  'friends.svg',
+  'boardgame-friends.webp',
 ];
 
 await mkdir('public', { recursive: true });

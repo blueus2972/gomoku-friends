@@ -306,6 +306,7 @@ export async function ensureLobbySubscription(
   // A closed lobby channel (dropped connection) is rebuilt instead of reused
   if (lobbyChannel && lobbyChannel.state === 'closed') lobbyChannel = null;
   if (lobbyChannel) {
+    if (lobbyChannel.state === 'joined') callbacks.onStatus?.('SUBSCRIBED');
     try {
       await lobbyChannel.track(lastPresencePayload);
       lobbyCallbacks.onPresence?.(collapsePresence(lobbyChannel.presenceState()));
@@ -357,6 +358,7 @@ export async function ensureLobbySubscription(
 
   lobbyChannel = channel;
   channel.subscribe(async (status) => {
+    if (lobbyChannel !== channel) return;
     lobbyCallbacks.onStatus?.(status);
     if (status === 'SUBSCRIBED') {
       try {

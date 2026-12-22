@@ -92,6 +92,7 @@ let onlineSettings = {
 };
 let isTeacher = false;
 let teacherVisible = false; // Default hidden from students until teacher opts in
+let lobbyVisit = 0;
 let lobbyFriends = [];
 let activeMatches = [];
 let pendingInvites = [];
@@ -126,13 +127,14 @@ let historyCache = [];
 let replayMatch = null;
 let replayStep = 0;
 let rankGame = 'omok';
+let historyRequest = 0;
 
 try {
   const saved = JSON.parse(localStorage.getItem('gomoku-friends-v1'));
   if (saved) {
     stats = saved.stats ?? stats;
     sound = saved.sound !== false;
-    session = saved.session ?? null;
+    if (saved.session?.moves?.length && !saved.session.over) session = saved.session;
   }
 } catch {}
 
@@ -147,11 +149,10 @@ function escapeHtml(str) {
 
 function save() {
   try {
-    const localSession =
-      screen === 'game' && (mode === 'ai' || mode === 'pvp')
-        ? { mode, level, human, moves, over, winning, gameType }
-        : session;
-    localStorage.setItem('gomoku-friends-v1', JSON.stringify({ stats, sound, session: localSession }));
+    if (screen === 'game' && isLocal()) {
+      session = moves.length && !over ? { mode, level, human, moves: moves.slice(), gameType } : null;
+    }
+    localStorage.setItem('gomoku-friends-v1', JSON.stringify({ stats, sound, session }));
   } catch {}
 }
 
@@ -201,6 +202,7 @@ function cancelAI() {
 }
 
 function show(id) {
+  const changed = screen !== id;
   cancelAI();
   screen = id;
   for (const name of ['home', 'setup', 'lobby', 'game', 'history']) {
@@ -211,12 +213,23 @@ function show(id) {
 
   const stayingInOnlineArena = id === 'lobby' || (id === 'game' && mode === 'online');
   if (!stayingInOnlineArena) {
+    lobbyVisit++;
     unsubscribeLobby();
     clearTimeout(roomsRefreshTimer);
     clearTimeout(invitesRefreshTimer);
   }
   if (id !== 'game' && onlineRoom) {
     cleanupRoomLocalState();
+  }
+  if (changed) {
+    window.scrollTo(0, 0);
+    const heading = $(id).querySelector('h1, h2');
+    heading.tabIndex = -1;
+    requestAnimationFrame(() => {
+      if (screen === id && !$('dialog').open && !$(id).contains(document.activeElement)) {
+        heading.focus({ preventScroll: true });
+      }
+    });
   }
 }
 
@@ -254,16 +267,7 @@ function dialog(title, html, actions = [['알겠어요! 👍', () => {}]]) {
 $('dialog').addEventListener('cancel', () => setTimeout(scheduleAI, 0));
 
 function renderContinue() {
-  let b = $('continue');
-  if (session && !b) {
-    b = document.createElement('button');
-    b.id = 'continue';
-    b.className = 'taupe';
-    b.textContent = '▷ 지난 대국 이어하기';
-    b.onclick = restore;
-    $('home').querySelector('.homebuttons').append(b);
-  }
-  if (!session && b) b.remove();
+  $('continue').hidden = !session;
 }
 
 function restore() {
@@ -274,9 +278,9 @@ function restore() {
   localGame = gameType;
   level = s.level;
   human = s.human;
-  moves = s.moves;
-  over = s.over;
-  winning = s.winning || [];
+  moves = s.moves.slice();
+  over = false;
+  winning = [];
   board = fresh();
   resetLocalGameState();
   if (gameType === 'omok') {
@@ -284,6 +288,7 @@ function restore() {
     turn = (moves.length % 2) + 1;
   }
   show('game');
+  $('message').textContent = '지난 대국을 이어서 할 수 있어요.';
   render();
   scheduleAI();
 }
@@ -293,6 +298,7 @@ function resetLocalGameState() {
   pieceSelected = null;
   yutSelected = null;
   yutShownThrow = moves.map((m) => m?.k).lastIndexOf('t');
+  yutAnimUntil = 0;
   pieceFlip = isPieceGame() && mode === 'ai' && human === 2;
   if (isPieceGame()) pieceState = gameRules().replay(moves);
   if (gameType === 'yut') yutState = yut.replay(moves);
@@ -422,28 +428,36 @@ function startLocal() {
   scheduleAI();
 }
 
+function enableBoardKeyboard(cells, columns, initial) {
+  let current = cells[initial];
+  for (const [i, cell] of cells.entries()) {
+    cell.tabIndex = cell === current ? 0 : -1;
+    cell.onfocus = () => {
+      current.tabIndex = -1;
+      cell.tabIndex = 0;
+      current = cell;
+    };
+    cell.onkeydown = (event) => {
+      const step = { ArrowUp: -columns, ArrowDown: columns, ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = i + step;
+      if (Math.abs(step) === 1 && Math.floor(next / columns) !== Math.floor(i / columns)) return;
+      cells[next]?.focus();
+    };
+  }
+}
+
 // Build 15x15 board
 const cells = Array.from({ length: 225 }, (_, i) => {
   const b = document.createElement('button');
   b.className = 'cell';
   b.setAttribute('role', 'gridcell');
   b.dataset.index = i;
-  b.tabIndex = i === 112 ? 0 : -1;
   b.onclick = () => place(i);
-  b.onkeydown = (e) => {
-    const step = { ArrowUp: -15, ArrowDown: 15, ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (step) {
-      e.preventDefault();
-      const j = i + step;
-      if (j >= 0 && j < 225 && (Math.abs(step) === 15 || Math.floor(j / 15) === Math.floor(i / 15))) {
-        cells.forEach((c) => (c.tabIndex = -1));
-        cells[j].tabIndex = 0;
-        cells[j].focus();
-      }
-    }
-  };
   return b;
 });
+enableBoardKeyboard(cells, 15, 112);
 $('board').append(...cells);
 
 // ===== Chess board =====
@@ -454,6 +468,7 @@ const chessCells = Array.from({ length: 64 }, (_, d) => {
   b.onclick = () => onPieceCellClick(pieceFlip ? 63 - d : d);
   return b;
 });
+enableBoardKeyboard(chessCells, 8, 52);
 $('chessBoard').append(...chessCells);
 
 // ===== Janggi board (9 x 10 intersections) =====
@@ -486,6 +501,7 @@ const janggiCells = Array.from({ length: 90 }, (_, d) => {
   b.onclick = () => onPieceCellClick(pieceFlip ? 89 - d : d);
   return b;
 });
+enableBoardKeyboard(janggiCells, 9, 76);
 $('janggiBoard').append(...janggiCells);
 
 function renderJanggiBoard() {
@@ -1162,13 +1178,13 @@ function render() {
   $('undo').textContent = '↩ 무르기';
   $('undo').className = 'blue';
   $('undo').hidden = gameType === 'yut';
-  $('undo').disabled = !moves.length;
+  $('undo').disabled = over || !moves.length;
 
   $('restart').textContent = '↻ 다시 시작';
   $('restart').className = 'orange';
   $('restart').disabled = false;
 
-  $('change').textContent = mode === 'ai' ? '☷ 난이도 바꾸기' : '📖 규칙 알아보기';
+  $('change').textContent = mode === 'ai' ? '☷ 게임 설정' : '📖 규칙 알아보기';
   $('change').className = 'purple';
   $('change').disabled = false;
 
@@ -1730,15 +1746,6 @@ function scheduleAI() {
 
 function undoLocalPieces() {
   if (!moves.length || gameType === 'yut') return;
-  if (over) {
-    const st = gameRules().gameStatus(pieceState);
-    if (st.winner) {
-      const w = gameRules().sideSeat(st.winner);
-      const key = statsKey();
-      const idx = mode === 'ai' ? (w === human ? 0 : 1) : w - 1;
-      stats[key][idx] = Math.max(0, stats[key][idx] - 1);
-    }
-  }
   let next = moves.slice(0, -1);
   if (mode === 'ai') {
     while (next.length && gameRules().sideSeat(gameRules().replay(next).turn) !== human) next = next.slice(0, -1);
@@ -1758,18 +1765,13 @@ function undoLocalPieces() {
 }
 
 function undoLocal() {
+  if (over) return;
   cancelAI();
   if (gameType !== 'omok') {
     undoLocalPieces();
     return;
   }
   if (!moves.length) return;
-  const wasOver = over;
-  if (wasOver && winning.length) {
-    const c = board[winning[0]];
-    const idx = mode === 'ai' ? (c === human ? 0 : 1) : c - 1;
-    stats[statsKey()][idx] = Math.max(0, stats[statsKey()][idx] - 1);
-  }
   let count = 1;
   if (mode === 'ai') {
     if (moves.length === 1 && moves[0].c !== human) {
@@ -1870,7 +1872,7 @@ const RULES_HTML = {
     </ol>`,
   yut: `<ol>
       <li>1:1로, 각자 말 4개를 가지고 해요. 신청한 친구가 <b>파랑</b>, 수락한 친구가 <b>빨강</b>이에요. 파랑이 먼저 던져요.</li>
-      <li>윷은 <b>서버가 던져요</b>. 아무도 결과를 바꿀 수 없어요.</li>
+      <li>온라인 대결에서는 <b>서버가 윷을 던져요</b>. 컴퓨터나 짝과 할 때는 이 기기에서 던져요.</li>
       <li>결과: <b>도</b> 1칸, <b>개</b> 2칸, <b>걸</b> 3칸, <b>윷</b> 4칸, <b>모</b> 5칸, <b>빽도</b> 1칸 뒤로 (표시가 있는 윷가락 하나만 뒤집히면 빽도)</li>
       <li><b>윷·모</b>가 나오거나 <b>상대 말을 잡으면</b> 한 번 더 던져요.</li>
       <li>먼저 다 던진 뒤, 모은 결과를 원하는 순서로 원하는 말에 써요. 결과를 고르면 움직일 수 있는 말이 반짝여요.</li>
@@ -1890,14 +1892,16 @@ function rules(type = 'omok') {
     const g = getGame(id);
     return `<button type="button" class="rules-tab" data-rules="${id}">${g.icon} ${g.label}</button>`;
   }).join('');
-  dialog('📖 게임 규칙', `<div class="rules-tabs" role="tablist">${tabs}</div><div class="rules-body"></div>${RULES_COMMON}`);
+  dialog('📖 게임 규칙', `<div class="rules-tabs" role="group" aria-label="규칙을 볼 게임">${tabs}</div><div class="rules-body"></div>${RULES_COMMON}`);
   const body = $('dialogBody');
   const pick = (id) => {
-    body.querySelector('.rules-body').innerHTML = RULES_HTML[id];
+    const content = body.querySelector('.rules-body');
+    content.innerHTML = RULES_HTML[id];
+    content.scrollTop = 0;
     body.querySelectorAll('.rules-tab').forEach((b) => {
       const on = b.dataset.rules === id;
       b.classList.toggle('selected', on);
-      b.setAttribute('aria-selected', String(on));
+      b.setAttribute('aria-pressed', String(on));
     });
   };
   body.querySelectorAll('.rules-tab').forEach((b) => (b.onclick = () => pick(b.dataset.rules)));
@@ -2202,7 +2206,7 @@ function renderLobbyAccess() {
 
   $('lobbySubtitle').textContent = onlineSettings.online_enabled
     ? '내 이름을 입력하고, 아래 접속 명단에서 대기 중인 친구에게 대국을 신청해 보세요!'
-    : '선생님이 온라인 대국장을 열면 친구들과 실시간으로 오목을 둘 수 있어요.';
+    : '선생님이 온라인 대국장을 열면 친구들과 실시간으로 대결할 수 있어요.';
 
   renderNickStatus();
   renderRoster();
@@ -2227,33 +2231,51 @@ function renderNickStatus() {
 }
 
 async function openLobby(noticeMsg = '') {
+  const visit = ++lobbyVisit;
+  const inArena = () => visit === lobbyVisit && (screen === 'lobby' || (screen === 'game' && mode === 'online'));
+  const showConnection = (message, retry = false) => {
+    $('lobbyConnection').hidden = !message;
+    $('lobbyConnectionText').textContent = message;
+    $('lobbyRetry').hidden = !retry;
+  };
   show('lobby');
   $('nicknameInput').value = profile.name || '';
   $('lobbyMessage').textContent = noticeMsg || '';
   $('lobbyStatus').textContent = '🟡 연결 중…';
+  $('lobbySubtitle').textContent = '';
+  $('lobbyBody').hidden = true;
+  $('onlineClosedBanner').hidden = true;
+  $('teacherPanel').hidden = true;
+  showConnection('온라인 대국장에 연결하고 있어요…');
 
   try {
     const [settings, teacherValid] = await Promise.all([fetchOnlineSettings(), checkTeacherSession()]);
+    if (!inArena()) return;
     onlineSettings = settings;
     isTeacher = teacherValid;
   } catch (err) {
+    if (!inArena()) return;
+    $('lobbyStatus').textContent = '🔴 연결 실패';
+    showConnection('대국장 정보를 가져오지 못했어요. 인터넷 연결을 확인해 주세요.', true);
     console.error(err);
+    return;
   }
 
+  showConnection('');
   renderLobbyAccess();
 
   // Check if player was mid-game on accidental page refresh
   if (onlineSettings.online_enabled && !noticeMsg) {
     try {
       const existing = await fetchMyActiveRoom(profile.id);
-      if (existing && existing.status === 'playing') {
+      if (inArena() && existing?.status === 'playing') {
         await launchOnlineGame(existing);
         return;
       }
     } catch {}
   }
 
-  await Promise.all([refreshActiveMatches(), refreshPendingInvites()]);
+  if (!inArena()) return;
 
   try {
     await ensureLobbySubscription(
@@ -2291,20 +2313,25 @@ async function openLobby(noticeMsg = '') {
           }
         },
         onStatus: (status) => {
-          if (status === 'SUBSCRIBED') $('lobbyStatus').textContent = '🟢 실시간 연결됨';
-          else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT')
+          if (!inArena()) return;
+          if (status === 'SUBSCRIBED') {
+            $('lobbyStatus').textContent = '🟢 실시간 연결됨';
+            showConnection('');
+          } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
             $('lobbyStatus').textContent = '🔴 연결 재시도 중…';
+            showConnection('친구 목록의 실시간 연결이 끊겼어요.', true);
+          }
         },
       }
     );
-    $('lobbyStatus').textContent = '🟢 실시간 연결됨';
-    // The safety net may have already moved us into a match while the lobby was loading
-    if (screen === 'game') await syncPresenceState();
+    if (!inArena()) return;
   } catch (err) {
+    if (!inArena()) return;
     $('lobbyStatus').textContent = '🔴 연결 실패';
-    $('lobbyMessage').textContent = 'Supabase 실시간 연결에 실패했어요. 잠시 후 다시 시도해 주세요.';
+    showConnection('친구 목록에 연결하지 못했어요. 잠시 뒤 다시 연결해 주세요.', true);
     console.error(err);
   }
+  await Promise.all([refreshActiveMatches(), refreshPendingInvites()]);
 }
 
 async function refreshActiveMatches({ onlyIfChanged = false } = {}) {
@@ -2942,19 +2969,25 @@ async function openHistory(tab = historyTab) {
 
 function updateHistoryTabs() {
   document.querySelectorAll('[data-htab]').forEach((btn) => {
-    btn.classList.toggle('selected', btn.dataset.htab === historyTab);
+    const active = btn.dataset.htab === historyTab;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', String(active));
   });
 }
 
 async function loadHistory() {
+  const request = ++historyRequest;
   const box = $('historyContent');
-  box.innerHTML = '<p class="muted">Supabase에서 대국 기록을 불러오는 중…</p>';
+  box.innerHTML = '<p class="muted">대국 기록을 불러오는 중…</p>';
   try {
     const modeFilter = historyTab === 'all' ? 'all' : 'online';
     const limit = historyTab === 'rank' ? 200 : 50;
-    historyCache = await fetchMatchHistory({ mode: modeFilter, limit });
+    const records = await fetchMatchHistory({ mode: modeFilter, limit });
+    if (screen !== 'history' || request !== historyRequest) return;
+    historyCache = records;
     renderHistoryContent();
   } catch (err) {
+    if (screen !== 'history' || request !== historyRequest) return;
     box.innerHTML = '<p class="muted">기록을 불러오지 못했어요. 새로고침을 눌러 주세요.</p>';
     console.error(err);
   }
@@ -3165,14 +3198,42 @@ function setReplayStep(next) {
 
 // ===== Event Wiring =====
 $('onlineBtn').onclick = () => openLobby();
-$('ai').onclick = () => {
-  mode = 'ai';
-  show('setup');
+$('lobbyRetry').onclick = async () => {
+  const visit = ++lobbyVisit;
+  $('lobbyRetry').hidden = true;
+  await unsubscribeLobby();
+  if (screen === 'lobby' && visit === lobbyVisit) await openLobby();
 };
-$('pvp').onclick = () => {
-  mode = 'pvp';
+function openSetup(playMode, type = localGame) {
+  mode = playMode;
+  localGame = type;
   show('setup');
-};
+}
+$('ai').onclick = () => openSetup('ai');
+$('pvp').onclick = () => openSetup('pvp');
+$('continue').onclick = restore;
+document.querySelectorAll('[data-home-game]').forEach((button) => {
+  const type = button.dataset.homeGame;
+  button.onclick = () => {
+    dialog(`${getGame(type).label} · 어떻게 할까요?`, `<div class="mode-options" role="group" aria-label="대결 방법">
+      <button type="button" class="gold" data-play="online">🌐 온라인 친구와 대결</button>
+      <button type="button" class="blue" data-play="ai">🤖 컴퓨터와 대결</button>
+      <button type="button" class="pink" data-play="pvp">👫 짝과 대결</button>
+    </div>`, [['닫기', () => {}]]);
+    $('dialogBody').querySelectorAll('[data-play]').forEach((choice) => {
+      choice.onclick = () => {
+        $('dialog').close();
+        if (choice.dataset.play === 'online') {
+          selectInviteGame(type);
+          openLobby();
+        } else {
+          openSetup(choice.dataset.play, type);
+        }
+      };
+    });
+    $('dialogBody').querySelector('button').focus();
+  };
+});
 $('historyBtn').onclick = () => openHistory('online');
 $('lobbyHistoryBtn').onclick = () => openHistory('online');
 $('historyOnlineBtn').onclick = () => openLobby();
@@ -3227,13 +3288,16 @@ function renderGamePicker() {
     b.setAttribute('aria-pressed', String(on));
   });
 }
+function selectInviteGame(type) {
+  inviteGame = type;
+  try {
+    localStorage.setItem(INVITE_GAME_KEY, inviteGame);
+  } catch {}
+  renderGamePicker();
+}
 document.querySelectorAll('[data-game]').forEach((btn) => {
   btn.onclick = () => {
-    inviteGame = btn.dataset.game;
-    try {
-      localStorage.setItem(INVITE_GAME_KEY, inviteGame);
-    } catch {}
-    renderGamePicker();
+    selectInviteGame(btn.dataset.game);
     renderRoster();
   };
 });
@@ -3273,6 +3337,7 @@ function updateSetup() {
   $('pvpHint').innerHTML = `${SETUP_FIRST[localGame]}예요. 차례가 되면 번갈아 가며 화면을 눌러요.`;
   $('humanFirst').textContent = `${seatInfo(localGame, 1).icon} 내가 먼저`;
   $('aiFirst').textContent = `${seatInfo(localGame, 2).icon} 컴퓨터 먼저`;
+  updateFirst();
 }
 document.querySelectorAll('[data-sgame]').forEach((b) => {
   b.onclick = () => {
@@ -3323,7 +3388,6 @@ $('replayLast').onclick = () => setReplayStep(moves.length);
 document.querySelectorAll('[data-home]').forEach((b) => {
   b.onclick = async () => {
     if (screen === 'game' && (mode === 'ai' || mode === 'pvp')) {
-      session = { mode, level, human, moves: structuredClone(moves), over, winning, gameType };
       save();
       show('home');
       return;
@@ -3415,7 +3479,6 @@ $('change').onclick = async () => {
     rules(gameType);
     return;
   }
-  session = { mode, level, human, moves: structuredClone(moves), over, winning, gameType };
   save();
   show('setup');
 };
