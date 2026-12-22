@@ -194,7 +194,46 @@ input:focus{border-color:#4bafeb}
 .chess-cell.light .coord{color:#9b6b3c}
 .chess-cell.dark .coord{color:#fbeed8}
 .rank-games{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-#janggiBoard[hidden]{display:none}
+#janggiBoard[hidden],#yutArea[hidden]{display:none}
+.yut-area{display:flex;flex-direction:column;gap:10px;align-items:center;width:100%}
+.yut-board{position:relative;width:min(100%,400px);aspect-ratio:1;background:#f3dcb0;border-radius:14px;box-shadow:0 0 0 3px #8a5a2b inset}
+.yut-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.yut-lines line,.yut-lines .yut-edge{stroke:#8a5a2b;stroke-width:.7;fill:none}
+.yut-lines .yut-spot{fill:#fffaf0;stroke:#8a5a2b;stroke-width:.7}
+.yut-start-label{font-size:4.2px;font-weight:800;fill:#8a5a2b;text-anchor:end}
+.yut-token{position:absolute;transform:translate(-50%,-50%);width:9.5%;aspect-ratio:1;min-width:0;padding:0!important;margin:0;border-radius:50%!important;border:3px solid #fff;font-weight:900;font-size:13px;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 5px #0005!important;z-index:2}
+.yut-token.seat1{background:#2f7fd8}
+.yut-token.seat2{background:#d9453b}
+.yut-token.last{outline:3px solid #f7c948;outline-offset:2px}
+.yut-token.can-move{cursor:pointer;animation:yutGlow .8s infinite alternate}
+.yut-token[aria-disabled=true]{cursor:default}
+@keyframes yutGlow{from{box-shadow:0 0 0 0 #f7c948,0 3px 5px #0005}to{box-shadow:0 0 0 7px #f7c94899,0 3px 5px #0005}}
+.yut-preview{position:absolute;transform:translate(-50%,-50%);width:11%;aspect-ratio:1;border-radius:50%;border:3px dashed #2f6e4b;background:#2f6e4b22;z-index:1;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#2f6e4b;white-space:nowrap}
+.yut-preview[hidden]{display:none}
+.yut-panel{width:min(100%,400px);display:flex;flex-direction:column;gap:8px}
+.yut-side{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:#fff8ec;border-radius:12px;padding:8px 12px;font-size:14px}
+.yut-side-name{font-weight:900}
+.yut-home .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-left:3px;vertical-align:-1px}
+.dot.seat1{background:#2f7fd8}
+.dot.seat2{background:#d9453b}
+.yut-done{color:#2f6e4b;font-weight:800}
+.yut-new{padding:6px 12px!important;font-size:14px}
+.yut-throw{display:flex;align-items:center;gap:12px;justify-content:center}
+.yut-sticks{display:flex;gap:5px}
+.yut-sticks i{display:block;width:13px;height:46px;border-radius:7px;background:linear-gradient(90deg,#b5793c,#e3b06e,#b5793c);box-shadow:0 2px 3px #0004}
+.yut-sticks i.flat{background:#f6e3c3;border:2px solid #b5793c}
+.yut-sticks i.flat.marked{background:repeating-linear-gradient(0deg,#f6e3c3 0 6px,#d9453b 6px 9px)}
+.yut-throw.thrown .yut-sticks i{animation:yutToss .6s ease-out}
+.yut-throw.thrown .yut-result{animation:yutPop .6s ease-out}
+@keyframes yutToss{0%{transform:translateY(-26px) rotate(-200deg)}100%{transform:none}}
+@keyframes yutPop{0%{transform:scale(.3);opacity:0}70%{transform:scale(1.25)}100%{transform:scale(1);opacity:1}}
+.yut-result{font-size:26px;min-width:64px;text-align:center}
+.yut-throw-btn{padding:10px 16px!important}
+.yut-choices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;min-height:36px}
+.yut-choices-label{font-weight:800;font-size:14px}
+.yut-chip{padding:6px 14px!important;border-radius:999px!important;background:#fff;border:2px solid #d8b98b;font-weight:900;color:#5b3a1a;box-shadow:none!important}
+.yut-chip.selected{background:#ffcf5a;border-color:#e0a800}
+.yut-pass{padding:6px 12px!important;font-size:13px}
 .janggi-board{position:relative;display:grid;gap:0;padding:0;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(10,1fr);aspect-ratio:9/10;background:#e9c58a;border-radius:6px;box-shadow:0 0 0 3px #8a5a2b}
 .janggi-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .janggi-lines line{stroke:#6b4320;stroke-width:1.5px;vector-effect:non-scaling-stroke;stroke-linecap:round}

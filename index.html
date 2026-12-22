@@ -147,6 +147,7 @@
           <button data-game="omok" class="selected">⚫ 오목</button>
           <button data-game="chess">♞ 체스</button>
           <button data-game="janggi">🐎 장기</button>
+          <button data-game="yut">🎲 윷놀이</button>
         </div>
         <div id="rosterGrid" class="roster-grid">
           <p class="muted">접속 명단을 불러오는 중…</p>
@@ -162,6 +163,10 @@
         <div id="board" role="grid" aria-label="15 곱하기 15 오목판"></div>
         <div id="chessBoard" class="chess-board" role="grid" aria-label="8 곱하기 8 체스판" hidden></div>
         <div id="janggiBoard" class="janggi-board" role="grid" aria-label="9 곱하기 10 장기판" hidden></div>
+        <div id="yutArea" class="yut-area" hidden>
+          <div id="yutBoard" class="yut-board" aria-label="윷판"></div>
+          <div id="yutPanel" class="yut-panel"></div>
+        </div>
       </div>
       <p id="boardCaption" class="boardcaption">가로 · 세로 · 대각선, 다섯 알을 이어 보세요.</p>
     </div>

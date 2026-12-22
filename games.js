@@ -3,6 +3,7 @@
 import * as omokRules from './engine.js';
 import * as chessRules from './chess.js';
 import * as janggiRules from './janggi.js';
+import * as yutRules from './yut.js';
 
 export const GAMES = {
   omok: {
@@ -43,10 +44,23 @@ export const GAMES = {
     },
     pieceWord: '말',
   },
+  yut: {
+    id: 'yut',
+    label: '윷놀이',
+    icon: '🎲',
+    players: 2,
+    rules: yutRules,
+    // the server throws the sticks; seat 1 throws first
+    seats: {
+      1: { icon: '🔵', name: '파랑 말', short: '파랑' },
+      2: { icon: '🔴', name: '빨강 말', short: '빨강' },
+    },
+    pieceWord: '말',
+  },
 };
 
 export const DEFAULT_GAME = 'omok';
-export const GAME_ORDER = ['omok', 'chess', 'janggi'];
+export const GAME_ORDER = ['omok', 'chess', 'janggi', 'yut'];
 
 export function getGame(type) {
   return GAMES[type] || GAMES[DEFAULT_GAME];

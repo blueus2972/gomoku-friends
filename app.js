@@ -11,6 +11,7 @@ import {
 import { gameBadge, getGame, seatInfo, GAME_ORDER } from './games.js';
 import * as chess from './chess.js';
 import * as janggi from './janggi.js';
+import * as yut from './yut.js';
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -37,6 +38,8 @@ import {
   subscribeRoom,
   unsubscribeRoom,
   submitOnlineMove,
+  yutThrowRoom,
+  yutMoveRoom,
   resignOnlineRoom,
   exitOnlineRoom,
   requestOnlineUndo,
@@ -375,6 +378,269 @@ function renderJanggiBoard() {
   });
 }
 
+// ===== Yut-nori board =====
+let yutState = yut.replay([]);
+let yutSelected = null; // result chosen to move with
+let yutShownThrow = -1; // index of the last throw already animated
+const YUT_PAD = 9;
+const yutPct = (v) => `${((v + YUT_PAD) / (100 + YUT_PAD * 2)) * 100}%`;
+{
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `${-YUT_PAD} ${-YUT_PAD} ${100 + YUT_PAD * 2} ${100 + YUT_PAD * 2}`);
+  svg.setAttribute('class', 'yut-lines');
+  svg.setAttribute('aria-hidden', 'true');
+  const el = (tag, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+    svg.append(e);
+    return e;
+  };
+  el('rect', { x: 0, y: 0, width: 100, height: 100, class: 'yut-edge' });
+  el('line', { x1: 100, y1: 0, x2: 0, y2: 100 });
+  el('line', { x1: 0, y1: 0, x2: 100, y2: 100 });
+  for (const [s, [x, y]] of Object.entries(yut.STATION_XY)) {
+    el('circle', { cx: x, cy: y, r: yut.BIG_STATIONS.includes(Number(s)) ? 5.2 : 3.4, class: 'yut-spot' });
+  }
+  const start = yut.STATION_XY[0];
+  const label = el('text', { x: start[0] + 8, y: start[1] + 8, class: 'yut-start-label' });
+  label.textContent = '출발·도착';
+  $('yutBoard').append(svg);
+}
+const yutPreview = document.createElement('div');
+yutPreview.className = 'yut-preview';
+yutPreview.hidden = true;
+$('yutBoard').append(yutPreview);
+
+const yutPanel = $('yutPanel');
+yutPanel.innerHTML = `
+  <div class="yut-side" data-seat="2"></div>
+  <div class="yut-throw">
+    <div class="yut-sticks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <b class="yut-result" aria-live="polite"></b>
+    <button class="yut-throw-btn green" type="button">🎲 윷 던지기</button>
+  </div>
+  <div class="yut-choices" role="group" aria-label="쓸 결과 고르기"></div>
+  <div class="yut-side" data-seat="1"></div>`;
+yutPanel.querySelector('.yut-throw-btn').onclick = () => yutThrowNow();
+
+function myYutTurn() {
+  return mode === 'online' && gameType === 'yut' && isMyOnlineTurn() && yutState.turn === onlineRole.color;
+}
+
+function yutMovable() {
+  if (!myYutTurn() || !yutSelected) return [];
+  const info = yut.turnInfo(moves, onlineRole.color);
+  return info.canMove ? yut.movablePieces(yutState.pieces, onlineRole.color, yutSelected) : [];
+}
+
+function showYutPreview(seat, p) {
+  const pc = yutState.pieces[seat][p];
+  const dest = yut.destination(pc, yutSelected);
+  if (!dest) return;
+  yutPreview.hidden = false;
+  if (dest.done) {
+    const [x, y] = yut.STATION_XY[0];
+    yutPreview.style.left = yutPct(x + 7);
+    yutPreview.style.top = yutPct(y + 7);
+    yutPreview.textContent = '도착!';
+  } else {
+    const [x, y] = yut.STATION_XY[yut.PATHS[dest.path][dest.idx === 0 && dest.path === 'A' ? 20 : dest.idx]];
+    yutPreview.style.left = yutPct(x);
+    yutPreview.style.top = yutPct(y);
+    yutPreview.textContent = '';
+  }
+}
+
+function renderYutBoard() {
+  const st = yutState;
+  const viewer = mode === 'online' ? onlineRole?.color || 0 : 0;
+  const myTurn = myYutTurn();
+  const info = myTurn ? yut.turnInfo(moves, viewer) : null;
+  if (!info || !info.unused.includes(yutSelected)) yutSelected = info?.unused[0] || null;
+  const movable = yutMovable();
+  yutPreview.hidden = true;
+
+  // pieces on the board, one token per stack
+  $('yutBoard').querySelectorAll('.yut-token').forEach((t) => t.remove());
+  for (const seat of [1, 2]) {
+    const groups = new Map();
+    st.pieces[seat].forEach((pc, i) => {
+      const s = yut.stationOf(pc);
+      if (s == null) return;
+      if (!groups.has(s)) groups.set(s, []);
+      groups.get(s).push(i);
+    });
+    for (const [s, group] of groups) {
+      const [x, y] = yut.STATION_XY[s];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `yut-token seat${seat}`;
+      b.style.left = yutPct(x);
+      b.style.top = yutPct(y);
+      b.textContent = group.length > 1 ? `×${group.length}` : '';
+      const pick = seat === viewer ? group.find((i) => movable.includes(i)) : undefined;
+      const last = st.lastMove && !st.lastMove.dest.done && yut.PATHS[st.lastMove.dest.path][st.lastMove.dest.idx] === s;
+      b.classList.toggle('last', Boolean(last));
+      b.classList.toggle('can-move', pick !== undefined);
+      b.setAttribute('aria-label', `${seatInfo('yut', seat).name} ${group.length}개`);
+      b.setAttribute('aria-disabled', String(pick === undefined));
+      if (pick !== undefined) {
+        b.onclick = () => yutMoveNow(pick);
+        b.onmouseenter = b.onfocus = () => showYutPreview(seat, pick);
+        b.onmouseleave = b.onblur = () => (yutPreview.hidden = true);
+      }
+      $('yutBoard').append(b);
+    }
+  }
+
+  // each side: waiting pieces, finished pieces
+  for (const seat of [1, 2]) {
+    const box = yutPanel.querySelector(`.yut-side[data-seat="${seat}"]`);
+    const pcs = st.pieces[seat];
+    const home = pcs.filter((pc) => pc.home).length;
+    const done = pcs.filter((pc) => pc.done).length;
+    const name = yutNames()[seat];
+    box.replaceChildren();
+    const title = document.createElement('span');
+    title.className = 'yut-side-name';
+    title.textContent = `${seatInfo('yut', seat).icon} ${name || seatInfo('yut', seat).name}${seat === viewer ? ' (나)' : ''}`;
+    const wait = document.createElement('span');
+    wait.className = 'yut-home';
+    wait.innerHTML = `대기 ${`<i class="dot seat${seat}"></i>`.repeat(home) || '없음'}`;
+    const fin = document.createElement('span');
+    fin.className = 'yut-done';
+    fin.textContent = `도착 ${done}/${yut.PIECES}`;
+    box.append(title, wait, fin);
+    const homePick = seat === viewer ? pcs.findIndex((pc, i) => pc.home && movable.includes(i)) : -1;
+    if (homePick >= 0) {
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'yut-new orange';
+      go.textContent = `🐴 새 말 출발 (${yut.RESULT_NAMES[yutSelected]})`;
+      go.onclick = () => yutMoveNow(homePick);
+      go.onmouseenter = go.onfocus = () => showYutPreview(seat, homePick);
+      go.onmouseleave = go.onblur = () => (yutPreview.hidden = true);
+      box.append(go);
+    }
+  }
+
+  // last throw
+  const log = mode === 'replay' ? moves.slice(0, replayStep) : moves;
+  let lastThrowAt = -1;
+  for (let i = log.length - 1; i >= 0; i--) {
+    if (log[i]?.k === 't') {
+      lastThrowAt = i;
+      break;
+    }
+  }
+  const sticks = yutPanel.querySelectorAll('.yut-sticks i');
+  const lastThrow = log[lastThrowAt];
+  sticks.forEach((s, i) => {
+    s.className = lastThrow ? (lastThrow.s?.[i] ? 'flat' : 'round') : 'round';
+    if (i === 0) s.classList.add('marked');
+  });
+  yutPanel.querySelector('.yut-result').textContent = lastThrow ? `${yut.RESULT_NAMES[lastThrow.r]}!` : '';
+  if (lastThrowAt !== yutShownThrow && lastThrowAt >= 0) {
+    yutShownThrow = lastThrowAt;
+    const box = yutPanel.querySelector('.yut-throw');
+    box.classList.remove('thrown');
+    void box.offsetWidth;
+    box.classList.add('thrown');
+  }
+
+  const throwBtn = yutPanel.querySelector('.yut-throw-btn');
+  throwBtn.hidden = mode !== 'online' || viewer === 0;
+  throwBtn.disabled = !info || !info.canThrow || onlineSubmitting;
+  throwBtn.textContent = info && !info.mustThrow && info.canThrow ? '🎲 한 번 더 던지기' : '🎲 윷 던지기';
+
+  // results waiting to be used
+  const choices = yutPanel.querySelector('.yut-choices');
+  choices.replaceChildren();
+  if (info && info.unused.length) {
+    const label = document.createElement('span');
+    label.className = 'yut-choices-label';
+    label.textContent = info.canMove ? '쓸 결과:' : '모은 결과:';
+    choices.append(label);
+    info.unused.forEach((r, k) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'yut-chip';
+      b.textContent = yut.RESULT_NAMES[r];
+      const on = r === yutSelected && info.unused.indexOf(r) === k;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !info.canMove;
+      b.onclick = () => {
+        yutSelected = r;
+        render();
+      };
+      choices.append(b);
+    });
+    if (info.canMove && !movable.length) {
+      const pass = document.createElement('button');
+      pass.type = 'button';
+      pass.className = 'yut-pass taupe';
+      pass.textContent = `${yut.RESULT_NAMES[yutSelected]} 넘기기 (움직일 말이 없어요)`;
+      pass.onclick = () => yutSend({ k: 'x', r: yutSelected });
+      choices.append(pass);
+    }
+  }
+}
+
+async function yutThrowNow() {
+  if (!myYutTurn() || onlineSubmitting) return;
+  onlineSubmitting = true;
+  render();
+  try {
+    const res = await yutThrowRoom(onlineRoom);
+    onlineSubmitting = false;
+    if (res?.room) applyOnlineRoomState(res.room, { fromSelf: true });
+  } catch (err) {
+    onlineSubmitting = false;
+    if (onlineRoom) applyOnlineRoomState(onlineRoom);
+    $('message').textContent = err?.message || '윷 던지기에 실패했어요. 네트워크를 확인해 주세요.';
+    console.error(err);
+  }
+}
+
+function yutMoveNow(p) {
+  const seat = onlineRole.color;
+  const res = yut.movePiece(yutState.pieces, seat, p, yutSelected);
+  if (!res) return;
+  const win = yut.doneCount(res.pieces, seat) === yut.PIECES;
+  yutSend({ k: 'm', r: yutSelected, p, cap: res.captured > 0 }, win ? 'win' : null);
+  if (res.captured) tone(true);
+}
+
+async function yutSend(move, result = null) {
+  if (!myYutTurn() || onlineSubmitting) return;
+  onlineSubmitting = true;
+  render();
+  try {
+    const res = await yutMoveRoom(onlineRoom, move, result);
+    onlineSubmitting = false;
+    if (res?.room) applyOnlineRoomState(res.room, { fromSelf: true });
+    if (!res?.applied) $('message').textContent = '최신 판 상태로 동기화했어요.';
+  } catch (err) {
+    onlineSubmitting = false;
+    if (onlineRoom) applyOnlineRoomState(onlineRoom);
+    $('message').textContent = '말 옮기기에 실패했어요. 네트워크를 확인해 주세요.';
+    console.error(err);
+  }
+}
+
+function yutNames() {
+  const src = mode === 'replay' ? replayMatch : onlineRoom;
+  return { 1: src?.black_name, 2: src?.white_name };
+}
+
+function yutEntryMessage(allMoves, count = allMoves.length) {
+  const e = allMoves[count - 1];
+  if (!e) return '';
+  return `${yutNames()[e.c] || seatInfo('yut', e.c).name} · ${yut.describeEntry(e)}`;
+}
+
 function myPieceTurn() {
   return (
     mode === 'online' &&
@@ -537,6 +803,7 @@ function finishLabel(type, reason, winner) {
   if (winner === 0) return reason === 'stalemate' && type === 'chess' ? '스테일메이트 무승부' : '무승부';
   if (type === 'janggi') return reason === 'score' ? '점수승' : '외통';
   if (type === 'chess') return '체크메이트';
+  if (type === 'yut') return '말 4개 도착';
   return '5목 완성';
 }
 
@@ -561,6 +828,10 @@ const BOARD_TEXT = {
     hint: '내 킹이 공격받고 있지 않은지 먼저 살펴보세요.<br>말을 잡기 전에, 그 칸이 안전한지도 확인해요.',
     caption: '말을 누르면 갈 수 있는 칸이 표시돼요. 상대 킹을 체크메이트하면 이겨요!',
   },
+  yut: {
+    hint: '윷·모가 나오거나 상대 말을 잡으면 한 번 더 던져요.<br>모서리나 가운데에 멈추면 지름길로 가요.',
+    caption: '윷을 던지고, 결과를 골라 말을 옮겨요. 말 4개를 먼저 들여보내면 이겨요!',
+  },
   janggi: {
     hint: '포는 다른 말 하나를 넘어서만 움직여요.<br>마·상은 바로 앞이 막히면 못 가요.',
     caption: '말을 누르면 갈 수 있는 자리가 표시돼요. 상대 궁을 외통으로 몰면 이겨요!',
@@ -574,15 +845,17 @@ function render() {
   $('onlineBar').hidden = !isOnline;
   $('replayControls').hidden = !isReplay;
 
-  const isChess = isPieceGame();
+  const isChess = gameType !== 'omok';
   $('board').hidden = isChess;
   $('chessBoard').hidden = gameType !== 'chess';
   $('janggiBoard').hidden = gameType !== 'janggi';
+  $('yutArea').hidden = gameType !== 'yut';
   $('showForbidden').closest('label').hidden = isChess;
   $('hintText').innerHTML = BOARD_TEXT[gameType]?.hint || BOARD_TEXT.omok.hint;
   $('boardCaption').textContent = BOARD_TEXT[gameType]?.caption || BOARD_TEXT.omok.caption;
   if (gameType === 'chess') renderChessBoard();
   if (gameType === 'janggi') renderJanggiBoard();
+  if (gameType === 'yut') renderYutBoard();
 
   const canShowForbidden =
     !isChess &&
@@ -673,6 +946,7 @@ function render() {
 
   $('undo').textContent = '↩ 무르기';
   $('undo').className = 'blue';
+  $('undo').hidden = false;
   $('undo').disabled = !moves.length;
 
   $('restart').textContent = '↻ 다시 시작';
@@ -763,7 +1037,7 @@ function renderOnlineSidebar() {
   // Turn box
   const activeTurn = room.turn || 1;
   $('turn').className = 'turn ' + (activeTurn === 1 ? 'black' : 'white');
-  $('avatar').textContent = isPieceGame() ? seatInfo(gameType, activeTurn).icon : activeTurn === 1 ? '●' : '○';
+  $('avatar').textContent = gameType !== 'omok' ? seatInfo(gameType, activeTurn).icon : activeTurn === 1 ? '●' : '○';
 
   if (room.status === 'finished') {
     const winText =
@@ -784,6 +1058,14 @@ function renderOnlineSidebar() {
     if (myColor === 0) {
       $('turnTitle').textContent = `${turnOwner} 차례${checkNote}`;
       $('turnText').textContent = `${seatInfo(gameType, activeTurn).short} 쪽이 수를 고르고 있어요`;
+    } else if (activeTurn === myColor && gameType === 'yut') {
+      const info = yut.turnInfo(moves, myColor);
+      $('turnTitle').textContent = onlineSubmitting ? '전송 중…' : '내 차례예요!';
+      $('turnText').textContent = info.mustThrow
+        ? '🎲 윷 던지기 버튼을 눌러요'
+        : info.canMove
+        ? '쓸 결과를 고르고, 반짝이는 말을 눌러요'
+        : '한 번 더 던질 수 있어요!';
     } else if (activeTurn === myColor) {
       $('turnTitle').textContent = onlineSubmitting ? '수 전송 중…' : `내 차례예요!${checkNote}`;
       $('turnText').textContent =
@@ -796,7 +1078,8 @@ function renderOnlineSidebar() {
           : `${myColor === 1 ? '검은' : '흰'} 돌을 놓을 곳을 눌러요`;
     } else {
       $('turnTitle').textContent = `${turnOwner} 차례예요`;
-      $('turnText').textContent = `상대방이 ${word}을 두기를 기다리고 있어요…`;
+      $('turnText').textContent =
+        gameType === 'yut' ? '상대방이 윷을 던지고 말을 옮기는 중이에요…' : `상대방이 ${word}을 두기를 기다리고 있어요…`;
     }
   }
 
@@ -804,6 +1087,8 @@ function renderOnlineSidebar() {
   const gateOpen = Boolean(onlineSettings.online_enabled);
   $('undo').textContent = '↩ 무르기 요청';
   $('undo').className = 'blue';
+  // 윷은 던진 결과를 되돌릴 수 없어요
+  $('undo').hidden = gameType === 'yut';
   $('undo').disabled =
     !gateOpen ||
     myColor === 0 ||
@@ -851,7 +1136,7 @@ function renderReplaySidebar() {
   const curMove = replayStep > 0 ? moves[replayStep - 1] : null;
   const curColor = curMove ? curMove.c : 1;
   $('turn').className = 'turn ' + (curColor === 1 ? 'black' : 'white');
-  $('avatar').textContent = curColor === 1 ? '●' : '○';
+  $('avatar').textContent = gameType !== 'omok' ? seatInfo(gameType, curColor).icon : curColor === 1 ? '●' : '○';
 
   if (replayStep === 0) {
     $('turnTitle').textContent = '기보 시작 전';
@@ -863,13 +1148,16 @@ function renderReplaySidebar() {
   } else {
     $('turnTitle').textContent = `${replayStep}번째 수`;
     const who = curMove.c === 1 ? replayMatch.black_name : replayMatch.white_name;
-    $('turnText').textContent = isChessReplay
+    $('turnText').textContent = gameType === 'yut'
+      ? yutEntryMessage(moves, replayStep)
+      : isChessReplay
       ? `${who} · ${gameRules().describeMove(gameRules().replay(moves, replayStep - 1), curMove)}`
       : `${who} · ${Math.floor(curMove.i / 15) + 1}행 ${(curMove.i % 15) + 1}열`;
   }
 
   $('undo').textContent = '◀ 이전 수';
   $('undo').className = 'blue';
+  $('undo').hidden = false;
   $('undo').disabled = replayStep <= 0;
 
   $('restart').textContent = '다음 수 ▶';
@@ -1049,7 +1337,11 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   onlineRole = getPlayerRole(nextRoom, profile.id);
   moves = Array.isArray(nextRoom.moves) ? nextRoom.moves : [];
   gameType = nextRoom.game_type || 'omok';
-  if (isPieceGame()) {
+  if (gameType === 'yut') {
+    yutState = yut.replay(moves);
+    if (nextRoom.move_count !== prevMoveCount) yutSelected = null;
+    board = fresh();
+  } else if (isPieceGame()) {
     pieceState = gameRules().replay(moves);
     pieceFlip = onlineRole.color === 2;
     if (nextRoom.move_count !== prevMoveCount) pieceSelected = null;
@@ -1066,7 +1358,9 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
   }
 
   if (moves.length > 0 && nextRoom.status === 'playing') {
-    if (isPieceGame()) {
+    if (gameType === 'yut') {
+      $('message').textContent = yutEntryMessage(moves);
+    } else if (isPieceGame()) {
       $('message').textContent = pieceMoveMessage(moves);
     } else {
       const last = moves[moves.length - 1];
@@ -1074,7 +1368,9 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
     }
   } else if (nextRoom.status === 'playing') {
     $('message').textContent =
-      gameType === 'janggi'
+      gameType === 'yut'
+        ? '대국이 시작되었어요! 파랑이 먼저 윷을 던져요.'
+        : gameType === 'janggi'
         ? '대국이 시작되었어요! 초(초록 말)가 먼저 둬요.'
         : gameType === 'chess'
         ? '대국이 시작되었어요! 백(흰 말)이 먼저 둬요.'
@@ -1097,7 +1393,12 @@ function applyOnlineRoomState(nextRoom, { fromSelf = false } = {}) {
           : '무승부';
       const icon = nextRoom.winner === 1 || nextRoom.winner === 2 ? seatInfo(gameType, nextRoom.winner).icon : '🤝';
       let subText;
-      if (isPieceGame()) {
+      if (gameType === 'yut') {
+        subText =
+          nextRoom.finish_reason === 'resign'
+            ? `${escapeHtml(winnerName)} 님이 기권승을 거뒀어요!`
+            : `${escapeHtml(winnerName)} 님이 말 4개를 모두 들여보냈어요!`;
+      } else if (isPieceGame()) {
         const endStatus = gameRules().gameStatus(pieceState);
         const drawReason = nextRoom.winner === 0 ? endStatus.reason : null;
         subText = escapeHtml(
@@ -2411,6 +2712,8 @@ function renderHistoryContent() {
         ? `${seatInfo(m.game_type, m.winner).icon} ${m.winner_name} ${m.game_type === 'janggi' ? '외통' : '체크메이트'} 승`
         : m.reason === 'score'
         ? `🧮 ${m.winner_name} 점수 승`
+        : m.reason === 'goal'
+        ? `🏁 ${m.winner_name} 승`
         : `🎉 ${m.winner_name} 승`;
 
     const timeSpan = document.createElement('span');
@@ -2505,8 +2808,10 @@ function startReplay(match) {
   gameType = match.game_type || 'omok';
   pieceFlip = false;
   pieceSelected = null;
-  if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
-  board = isPieceGame() ? fresh() : rebuildBoard(moves, replayStep);
+  yutSelected = null;
+  if (gameType === 'yut') yutState = yut.replay(moves, replayStep);
+  else if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
+  board = gameType !== 'omok' ? fresh() : rebuildBoard(moves, replayStep);
   over = true;
   turn = 1;
   show('game');
@@ -2517,7 +2822,8 @@ function startReplay(match) {
 function setReplayStep(next) {
   if (mode !== 'replay') return;
   replayStep = Math.max(0, Math.min(moves.length, next));
-  if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
+  if (gameType === 'yut') yutState = yut.replay(moves, replayStep);
+  else if (isPieceGame()) pieceState = gameRules().replay(moves, replayStep);
   else board = rebuildBoard(moves, replayStep);
   tone();
   render();

@@ -89,6 +89,16 @@ async function callRoomAction(room, action, payload = {}) {
   return { applied: Boolean(data.applied), room: data.room || room };
 }
 
+// Yut: the server throws the sticks; the client only asks for a throw
+export function yutThrowRoom(room) {
+  return callRoomAction(room, 'throw', { expected_move_count: room.move_count });
+}
+
+// Yut: move = { k: 'm', r, p, cap } or { k: 'x', r } (result that no piece can use)
+export function yutMoveRoom(room, move, result = null) {
+  return callRoomAction(room, 'move', { expected_move_count: room.move_count, move, result });
+}
+
 export function getTeacherToken() {
   try {
     return sessionStorage.getItem(TEACHER_TOKEN_KEY) || '';
