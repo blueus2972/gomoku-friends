@@ -387,3 +387,16 @@ dialog ol{padding-left:20px}
   .lobby-head h2{font-size:28px}
 }
 
+.game-strip{list-style:none;display:flex;justify-content:center;flex-wrap:wrap;gap:10px;padding:0;margin:0 0 22px}
+.game-strip li{display:flex;flex-direction:column;align-items:center;min-width:86px;padding:10px 12px;border-radius:16px;background:#fffaf2;box-shadow:0 4px 0 #ecdcc4}
+.game-strip span{font-size:26px;line-height:1.2}
+.game-strip b{font-size:16px}
+.game-strip small{font-size:11px;color:#9b8468}
+.rules-link{background:none!important;box-shadow:none!important;border:0;color:#8a6a45;text-decoration:underline;padding:4px 6px!important;font-size:14px}
+.rules-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.rules-tab{padding:6px 12px!important;border-radius:999px!important;background:#fff;border:2px solid #d8b98b;color:#5b3a1a;font-weight:800;box-shadow:none!important}
+.rules-tab.selected{background:#ffcf5a;border-color:#e0a800}
+.rules-body{max-height:min(52vh,430px);overflow:auto;text-align:left}
+.rules-body ul{margin:4px 0;padding-left:18px}
+.rules-common{font-size:13px;color:#7a6650;text-align:left;border-top:1px dashed #e0cfb6;padding-top:8px;margin-bottom:0}
+@media (max-width:560px){.game-strip li{min-width:70px;padding:8px}.game-strip small{display:none}}

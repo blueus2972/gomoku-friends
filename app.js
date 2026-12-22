@@ -1556,18 +1556,84 @@ async function handleOnlineResign() {
   }
 }
 
-function rules() {
-  dialog(
-    '📖 오목 규칙',
-    `<ol>
+// Rules for every game, shown as tabs in one dialog
+const RULES_HTML = {
+  omok: `<ol>
       <li>검은 돌이 먼저, 검은 돌과 흰 돌을 번갈아 놓아요.</li>
       <li>내 돌을 <b>가로·세로·대각선으로 5개 이상</b> 이으면 이겨요.</li>
       <li>돌은 칸 안이 아니라 <b>선이 만나는 곳</b>에 놓아요.</li>
       <li><b>3·3은 금지!</b> 양끝이 빈 이어진 세 돌이 두 방향에서 동시에 생기는 자리는 양쪽 모두 놓을 수 없어요. ×로 표시해요.</li>
-      <li>선생님이 온라인 대국장을 열면 접속한 친구 명단에서 <b>대국 신청</b> → 상대방 <b>수락</b>으로 바로 대결할 수 있어요.</li>
-      <li>승패가 결정된 뒤 한 사람이라도 <b>대국 나가기</b>를 누르면 두 사람 모두 대기 상태로 돌아와요.</li>
-    </ol>`
-  );
+      <li>판이 꽉 차서 더 놓을 곳이 없으면 무승부예요.</li>
+      <li>오목은 <b>컴퓨터와 대결</b>, <b>짝과 대결</b>(한 기기에서 둘이)로도 할 수 있어요.</li>
+    </ol>`,
+  chess: `<ol>
+      <li>신청한 친구가 <b>백(흰 말)</b>, 수락한 친구가 <b>흑(검은 말)</b>이에요. 백이 먼저 둬요.</li>
+      <li>말의 움직임
+        <ul>
+          <li><b>킹</b> ♚: 모든 방향으로 1칸</li>
+          <li><b>퀸</b> ♛: 가로·세로·대각선으로 원하는 만큼</li>
+          <li><b>룩</b> ♜: 가로·세로로 원하는 만큼</li>
+          <li><b>비숍</b> ♝: 대각선으로 원하는 만큼</li>
+          <li><b>나이트</b> ♞: L자(2칸+1칸)로, 다른 말을 뛰어넘을 수 있어요</li>
+          <li><b>폰</b> ♟: 앞으로 1칸(처음에는 2칸도 가능), 잡을 때는 대각선 앞으로</li>
+        </ul>
+      </li>
+      <li>특별한 수: <b>캐슬링</b>(킹과 룩이 함께 움직이기), <b>앙파상</b>(옆으로 2칸 온 폰 잡기), <b>승진</b>(끝까지 간 폰을 퀸·룩·비숍·나이트로 바꾸기)</li>
+      <li>킹이 공격받는 것을 <b>체크</b>라고 해요. 체크를 받으면 반드시 피해야 해요.</li>
+      <li>체크를 피할 방법이 없으면 <b>체크메이트</b>! 그 사람이 져요.</li>
+      <li>무승부: 체크가 아닌데 둘 수가 없을 때(스테일메이트), 체크메이트할 말이 부족할 때, 50수 동안 잡거나 폰을 움직이지 않을 때, 같은 배치가 3번 나올 때</li>
+    </ol>`,
+  janggi: `<ol>
+      <li>신청한 친구가 <b>초(초록 말)</b>, 수락한 친구가 <b>한(빨간 말)</b>이에요. 초가 먼저 둬요.</li>
+      <li>말은 선이 만나는 점 위에서 움직여요. 상차림은 양쪽 모두 <b>상마상마</b>예요.</li>
+      <li>말의 움직임
+        <ul>
+          <li><b>궁(초·한)</b>, <b>사</b>: 궁성(X자 선이 있는 곳) 안에서만 선을 따라 1칸</li>
+          <li><b>차</b>: 가로·세로로 원하는 만큼 (궁성 안에서는 대각선도)</li>
+          <li><b>포</b>: 다른 말 <b>하나를 꼭 뛰어넘어서</b> 움직여요. 포끼리는 넘거나 잡을 수 없어요.</li>
+          <li><b>마</b>: 1칸 곧게 + 1칸 대각선. 바로 앞이 막히면 못 가요.</li>
+          <li><b>상</b>: 1칸 곧게 + 2칸 대각선. 가는 길이 막히면 못 가요.</li>
+          <li><b>졸·병</b>: 앞이나 옆으로 1칸 (뒤로는 못 가요). 상대 궁성 안에서는 대각선 앞으로도</li>
+        </ul>
+      </li>
+      <li>궁을 공격하는 것을 <b>장군</b>이라고 해요. 장군을 받으면 반드시 피해야 해요.</li>
+      <li>장군을 피할 방법이 없으면 <b>외통</b>! 그 사람이 져요.</li>
+      <li><b>200수</b>가 지나면 남은 말 점수로 승패를 정해요: 차 13, 포 7, 마 5, 상 3, 사 3, 졸·병 2점. 한은 나중에 두니까 <b>덤 1.5점</b>을 더 받아요.</li>
+      <li>같은 배치가 3번 나오거나, 장군이 아닌데 둘 수가 없으면 무승부예요. 우리 반 대국장에는 빅장과 한수쉼이 없어요.</li>
+    </ol>`,
+  yut: `<ol>
+      <li>1:1로, 각자 말 4개를 가지고 해요. 신청한 친구가 <b>파랑</b>, 수락한 친구가 <b>빨강</b>이에요. 파랑이 먼저 던져요.</li>
+      <li>윷은 <b>서버가 던져요</b>. 아무도 결과를 바꿀 수 없어요.</li>
+      <li>결과: <b>도</b> 1칸, <b>개</b> 2칸, <b>걸</b> 3칸, <b>윷</b> 4칸, <b>모</b> 5칸, <b>빽도</b> 1칸 뒤로 (표시가 있는 윷가락 하나만 뒤집히면 빽도)</li>
+      <li><b>윷·모</b>가 나오거나 <b>상대 말을 잡으면</b> 한 번 더 던져요.</li>
+      <li>먼저 다 던진 뒤, 모은 결과를 원하는 순서로 원하는 말에 써요. 결과를 고르면 움직일 수 있는 말이 반짝여요.</li>
+      <li>모서리나 가운데에 <b>멈추면 지름길</b>로 가요. 지나가기만 하면 그대로 바깥 길로 가요.</li>
+      <li>내 말끼리 같은 자리에 서면 <b>업혀서</b> 함께 움직여요. 상대 말이 있는 자리에 서면 업힌 말까지 <b>모두 잡아서</b> 처음으로 돌려보내요.</li>
+      <li>말이 <b>출발점을 지나야</b> 들어가요. 출발점에 딱 멈추면 한 번 더 가야 해요. 판에 말이 없을 때 나온 빽도는 그냥 넘어가요.</li>
+      <li>말 4개를 먼저 모두 들여보내면 이겨요. 윷은 되돌릴 수 없어서 무르기가 없어요.</li>
+    </ol>`,
+};
+const RULES_COMMON = `<p class="rules-common"><b>온라인 대결</b>: 선생님이 대국장을 열면, 대기실에서 <b>신청할 게임</b>을 고르고 친구에게 <b>신청</b> → 친구가 <b>수락</b>하면 바로 시작해요.
+  승패가 정해진 뒤 한 사람이라도 <b>대국 나가기</b>를 누르면 두 사람 모두 대기실로 돌아가요. 결과는 게임별 랭킹에 저장돼요.</p>`;
+
+function rules(type = 'omok') {
+  const start = RULES_HTML[type] ? type : 'omok';
+  const tabs = GAME_ORDER.map((id) => {
+    const g = getGame(id);
+    return `<button type="button" class="rules-tab" data-rules="${id}">${g.icon} ${g.label}</button>`;
+  }).join('');
+  dialog('📖 게임 규칙', `<div class="rules-tabs" role="tablist">${tabs}</div><div class="rules-body"></div>${RULES_COMMON}`);
+  const body = $('dialogBody');
+  const pick = (id) => {
+    body.querySelector('.rules-body').innerHTML = RULES_HTML[id];
+    body.querySelectorAll('.rules-tab').forEach((b) => {
+      const on = b.dataset.rules === id;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  };
+  body.querySelectorAll('.rules-tab').forEach((b) => (b.onclick = () => pick(b.dataset.rules)));
+  pick(start);
 }
 
 // ===== Teacher Controls =====
@@ -2843,7 +2909,8 @@ $('historyBtn').onclick = () => openHistory('online');
 $('lobbyHistoryBtn').onclick = () => openHistory('online');
 $('historyOnlineBtn').onclick = () => openLobby();
 $('refreshHistoryBtn').onclick = loadHistory;
-$('rules').onclick = rules;
+$('rules').onclick = () => rules('omok');
+$('rulesInLobby').onclick = () => rules(inviteGame);
 
 // Teacher events
 $('teacherAuthBtn').onclick = () => {
@@ -3046,7 +3113,7 @@ $('change').onclick = async () => {
     return;
   }
   if (mode === 'pvp') {
-    rules();
+    rules('omok');
     return;
   }
   session = { mode, level, human, moves: structuredClone(moves), over, winning };

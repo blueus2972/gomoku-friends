@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fff6e6">
-  <title>오목 대결! · 다섯 알의 한판</title>
+  <title>보드게임 대결! · 오목 · 체스 · 장기 · 윷놀이</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,21 +14,27 @@
   <!-- 첫 화면 -->
   <section id="home" class="screen home">
     <div class="hero">
-      <img src="friends.svg" alt="바둑판을 사이에 두고 웃는 검은 돌과 흰 돌 친구">
-      <span class="eyebrow">작은 돌, 커다란 생각</span>
-      <h1>오목 대결<span>!</span></h1>
-      <p>돌 <b>5개</b>를 한 줄로 먼저 놓으면 이겨요!</p>
+      <img src="friends.svg" alt="게임판을 사이에 두고 웃는 친구들">
+      <span class="eyebrow">작은 말, 커다란 생각</span>
+      <h1>보드게임 대결<span>!</span></h1>
+      <p>우리 반 친구와 <b>네 가지 게임</b>으로 한판 겨뤄 봐요!</p>
+      <ul class="game-strip" aria-label="할 수 있는 게임">
+        <li><span>⚫</span><b>오목</b><small>다섯 알 잇기</small></li>
+        <li><span>♞</span><b>체스</b><small>체크메이트</small></li>
+        <li><span>🐎</span><b>장기</b><small>외통 몰기</small></li>
+        <li><span>🎲</span><b>윷놀이</b><small>말 4개 도착</small></li>
+      </ul>
     </div>
     <div class="homebuttons">
       <button id="onlineBtn" class="big green">🌐 온라인 친구와 대결</button>
-      <button id="ai" class="big blue">🤖 컴퓨터와 대결</button>
-      <button id="pvp" class="big pink">👫 짝과 대결</button>
+      <button id="ai" class="big blue">🤖 컴퓨터와 오목</button>
+      <button id="pvp" class="big pink">👫 짝과 오목</button>
       <div class="subbuttons">
         <button id="historyBtn" class="gold">🏆 대국 기록</button>
         <button id="rules" class="taupe">📖 규칙 알아보기</button>
       </div>
     </div>
-    <p class="homefoot">친구와 실시간으로 한 수씩, 기록은 클라우드에 자동 저장돼요.</p>
+    <p class="homefoot">온라인 대결에서는 네 게임 중 골라서 신청해요. 기록은 게임별 랭킹에 자동 저장돼요.</p>
   </section>
 
   <!-- 컴퓨터 난이도 선택 -->
@@ -148,6 +154,7 @@
           <button data-game="chess">♞ 체스</button>
           <button data-game="janggi">🐎 장기</button>
           <button data-game="yut">🎲 윷놀이</button>
+          <button id="rulesInLobby" type="button" class="rules-link">📖 규칙</button>
         </div>
         <div id="rosterGrid" class="roster-grid">
           <p class="muted">접속 명단을 불러오는 중…</p>
