@@ -6,6 +6,7 @@ import {
   computeLeaderboard,
   formatRelativeTime,
   filterVisibleRoster,
+  groupRosterByMatch,
 } from './online-helpers.js';
 import {
   getPlayerProfile,
@@ -84,6 +85,12 @@ let shownFinishKey = null;
 let exitingRoom = false;
 let roomsRefreshTimer = null;
 let invitesRefreshTimer = null;
+// Rooms this device already left: the lobby safety net never pulls the player back into them
+const leftRoomCodes = new Set();
+let autoJoinInFlight = false;
+let invitesSignature = '';
+let matchesSignature = '';
+const LOBBY_POLL_MS = 5000;
 
 // History & Replay state
 let historyTab = 'online';
@@ -165,6 +172,7 @@ function show(id) {
 }
 
 async function cleanupRoomLocalState() {
+  if (onlineRoom?.room_code) leftRoomCodes.add(onlineRoom.room_code);
   onlineRoom = null;
   onlineRole = { color: 0, role: 'spectator' };
   onlinePresence = [];
@@ -1212,7 +1220,6 @@ function renderLobbyAccess() {
 
   renderNickStatus();
   renderRoster();
-  renderActiveMatches();
 }
 
 function renderNickStatus() {
@@ -1305,6 +1312,8 @@ async function openLobby(noticeMsg = '') {
       }
     );
     $('lobbyStatus').textContent = '🟢 실시간 연결됨';
+    // The safety net may have already moved us into a match while the lobby was loading
+    if (screen === 'game') await syncPresenceState();
   } catch (err) {
     $('lobbyStatus').textContent = '🔴 연결 실패';
     $('lobbyMessage').textContent = 'Supabase 실시간 연결에 실패했어요. 잠시 후 다시 시도해 주세요.';
@@ -1312,29 +1321,82 @@ async function openLobby(noticeMsg = '') {
   }
 }
 
-async function refreshActiveMatches() {
+async function refreshActiveMatches({ onlyIfChanged = false } = {}) {
   try {
     activeMatches = await listActiveRooms();
   } catch (err) {
     console.error(err);
   }
+  const signature = activeMatches
+    .map((r) => `${r.room_code}:${r.move_count}:${r.black_player_id}:${r.white_player_id}`)
+    .join('|');
+  const changed = signature !== matchesSignature;
+  matchesSignature = signature;
   if (screen === 'lobby') {
-    renderRoster();
-    renderActiveMatches();
+    if (await autoJoinMyMatch()) return;
+    if (!onlyIfChanged || changed) renderRoster();
   }
 }
 
-async function refreshPendingInvites() {
+// Safety net: if a match I play in was started (e.g. my invite was accepted) but the realtime
+// notice never reached this device, join it as soon as the room list shows it.
+async function autoJoinMyMatch() {
+  if (autoJoinInFlight || screen !== 'lobby' || !profile.id) return false;
+  const mine = activeMatches.find(
+    (r) =>
+      r.status === 'playing' &&
+      !leftRoomCodes.has(r.room_code) &&
+      (r.black_player_id === profile.id || r.white_player_id === profile.id)
+  );
+  if (!mine) return false;
+  autoJoinInFlight = true;
+  try {
+    const room = await fetchRoomByCode(mine.room_code);
+    if (screen !== 'lobby' || !room || room.status !== 'playing') return false;
+    pendingInvites = [];
+    tone(true);
+    await launchOnlineGame(room);
+    return true;
+  } catch (err) {
+    console.error(err);
+    return false;
+  } finally {
+    autoJoinInFlight = false;
+  }
+}
+
+async function refreshPendingInvites({ onlyIfChanged = false } = {}) {
+  const prevIncoming = new Set(
+    pendingInvites.filter((x) => x.status === 'pending' && x.to_player_id === profile.id).map((x) => x.id)
+  );
   try {
     pendingInvites = await fetchPendingInvites(profile.id);
   } catch (err) {
     console.error(err);
   }
-  if (screen === 'lobby') {
+  if (isTeacher && !teacherVisible) {
+    pendingInvites = pendingInvites.filter((x) => x.to_player_id !== profile.id);
+  }
+  const signature = pendingInvites.map((x) => `${x.id}:${x.status}`).join('|');
+  const changed = signature !== invitesSignature;
+  invitesSignature = signature;
+  if (screen === 'lobby' && (!onlyIfChanged || changed)) {
+    // A new invite found by polling (its realtime notice was missed) still gets the chime
+    if (onlyIfChanged && pendingInvites.some((x) => x.status === 'pending' && x.to_player_id === profile.id && !prevIncoming.has(x.id))) {
+      tone(true);
+    }
     renderInviteAlerts();
     renderRoster();
   }
 }
+
+// Fallback polling while the lobby is open, so a missed realtime notice never needs a page refresh
+setInterval(() => {
+  if (screen !== 'lobby' || document.visibilityState !== 'visible') return;
+  if (!onlineSettings.online_enabled) return;
+  refreshPendingInvites({ onlyIfChanged: true });
+  refreshActiveMatches({ onlyIfChanged: true });
+}, LOBBY_POLL_MS);
 
 async function handleIncomingInviteEvent(evt) {
   const inv = evt?.invite;
@@ -1346,7 +1408,7 @@ async function handleIncomingInviteEvent(evt) {
     if (screen === 'lobby') {
       tone(true);
       const room = evt.room || (await fetchRoomByCode(inv.room_code));
-      if (room && room.status === 'playing') {
+      if (screen === 'lobby' && room && room.status === 'playing') {
         await launchOnlineGame(room);
       }
     }
@@ -1538,19 +1600,22 @@ function renderRoster() {
   if (!grid) return;
 
   const roster = buildEffectiveRoster();
-  const totalCount = roster.length;
-  const playingCount = roster.filter((p) => p.state === 'playing').length;
-  const waitingCount = roster.filter((p) => p.state !== 'playing' && p.name).length;
+  // Players of the same match share one card ("A vs B"), so the separate match list is no longer needed
+  const { singles, matches, playerCount } = groupRosterByMatch(roster, activeMatches);
+  const waiting = singles.filter((p) => p.name);
+  const unnamed = singles.filter((p) => !p.name);
 
-  $('rosterCounts').textContent = `전체 ${totalCount}명 · 🟢 대기 중 ${waitingCount}명 · 🔥 대국 중 ${playingCount}명`;
+  $('rosterCounts').textContent =
+    `전체 ${roster.length}명 · 🟢 대기 중 ${waiting.length}명 · 🔥 대국 중 ${matches.length}판(${playerCount}명)`;
 
-  const filtered = roster.filter((p) => {
-    if (rosterFilter === 'waiting') return p.state !== 'playing' && Boolean(p.name);
-    if (rosterFilter === 'playing') return p.state === 'playing';
-    return true;
-  });
+  const asPlayer = (p) => ({ kind: 'player', p });
+  const asMatch = (m) => ({ kind: 'match', m });
+  let items;
+  if (rosterFilter === 'waiting') items = waiting.map(asPlayer);
+  else if (rosterFilter === 'playing') items = matches.map(asMatch);
+  else items = [...waiting.map(asPlayer), ...matches.map(asMatch), ...unnamed.map(asPlayer)];
 
-  if (!filtered.length) {
+  if (!items.length) {
     grid.innerHTML =
       rosterFilter === 'playing'
         ? '<p class="muted">현재 대국 중인 친구가 없어요.</p>'
@@ -1570,141 +1635,153 @@ function renderRoster() {
   );
 
   grid.replaceChildren(
-    ...filtered.map((p) => {
-      const isMe = p.player_id === profile.id;
-      const isPlaying = p.state === 'playing';
-      const hasName = Boolean(p.name);
-
-      const card = document.createElement('div');
-      card.className = 'roster-item' + (isMe ? ' me' : '') + (isPlaying ? ' playing' : '');
-
-      const top = document.createElement('div');
-      top.className = 'roster-item-top';
-
-      const nameEl = document.createElement('div');
-      nameEl.className = 'roster-name';
-      const rolePrefix = p.role === 'teacher' ? '👩‍🏫 ' : '';
-      nameEl.textContent = hasName ? `${rolePrefix}${p.name}${isMe ? ' (나)' : ''}` : `${rolePrefix}이름 입력 중…${isMe ? ' (나)' : ''}`;
-
-      const stateEl = document.createElement('span');
-      stateEl.className = 'roster-state ' + (!hasName ? 'unnamed' : isPlaying ? 'playing' : 'waiting');
-      stateEl.textContent = !hasName ? '이름 미입력' : isPlaying ? '🔥 대국 중' : '🟢 대기 중';
-
-      top.append(nameEl, stateEl);
-
-      const sub = document.createElement('div');
-      sub.className = 'roster-sub';
-      if (isPlaying) {
-        sub.textContent = p.opponent_name ? `vs ${p.opponent_name} 대결 중` : '현재 대국 진행 중';
-      } else if (isMe) {
-        sub.textContent = hasName ? '친구들의 신청을 받을 수 있어요' : '위에서 이름을 저장해 주세요';
-      } else if (!hasName) {
-        sub.textContent = '친구가 이름을 입력하면 신청할 수 있어요';
-      } else {
-        sub.textContent = '대국 신청 가능';
-      }
-
-      const btnRow = document.createElement('div');
-      btnRow.className = 'roster-btn-row';
-
-      if (isMe) {
-        const meBtn = document.createElement('button');
-        meBtn.className = 'taupe tiny-btn';
-        meBtn.disabled = true;
-        meBtn.textContent = isPlaying ? '🔥 대국 중' : hasName ? '🟢 대기 중 (나)' : '이름 입력 필요';
-        btnRow.append(meBtn);
-      } else if (isPlaying) {
-        const busyBtn = document.createElement('button');
-        busyBtn.className = 'taupe tiny-btn';
-        busyBtn.disabled = true;
-        busyBtn.textContent = '🔥 대국 중 (요청 불가)';
-        btnRow.append(busyBtn);
-
-        if (p.room_code) {
-          const watchBtn = document.createElement('button');
-          watchBtn.className = 'blue tiny-btn watch-btn';
-          watchBtn.textContent = '👀 관전';
-          watchBtn.onclick = () => spectateRoom(p.room_code);
-          btnRow.append(watchBtn);
-        }
-      } else if (incomingFromMap.has(p.player_id)) {
-        const inc = incomingFromMap.get(p.player_id);
-        const accBtn = document.createElement('button');
-        accBtn.className = 'green tiny-btn';
-        accBtn.textContent = '✅ 신청 수락';
-        accBtn.onclick = () => handleAcceptInvite(inc, accBtn);
-        btnRow.append(accBtn);
-      } else if (outgoingToIds.has(p.player_id)) {
-        const waitBtn = document.createElement('button');
-        waitBtn.className = 'blue tiny-btn';
-        waitBtn.disabled = true;
-        waitBtn.textContent = '⏳ 수락 대기 중…';
-        btnRow.append(waitBtn);
-      } else {
-        const reqBtn = document.createElement('button');
-        const hiddenTeacher = isTeacher && !teacherVisible;
-        reqBtn.className = (hiddenTeacher ? 'taupe' : 'green') + ' tiny-btn';
-        reqBtn.textContent = hiddenTeacher ? '🙈 보이기 켜고 신청' : '⚔️ 대국 신청';
-        reqBtn.disabled = !hasName || !onlineSettings.online_enabled || hiddenTeacher;
-        reqBtn.onclick = () => handleSendInvite(p, reqBtn);
-        btnRow.append(reqBtn);
-      }
-
-      card.append(top, sub, btnRow);
-      return card;
-    })
+    ...items.map((it) =>
+      it.kind === 'match' ? buildMatchCard(it.m) : buildPlayerCard(it.p, outgoingToIds, incomingFromMap)
+    )
   );
 }
 
-function renderActiveMatches() {
-  const card = $('activeMatchesCard');
-  const list = $('activeMatchesList');
-  if (!card || !list) return;
+function buildPlayerCard(p, outgoingToIds, incomingFromMap) {
+  const isMe = p.player_id === profile.id;
+  const hasName = Boolean(p.name);
 
-  if (!activeMatches.length) {
-    card.hidden = true;
-    return;
+  const card = document.createElement('div');
+  card.className = 'roster-item' + (isMe ? ' me' : '');
+
+  const top = document.createElement('div');
+  top.className = 'roster-item-top';
+
+  const nameEl = document.createElement('div');
+  nameEl.className = 'roster-name';
+  const rolePrefix = p.role === 'teacher' ? '👩‍🏫 ' : '';
+  nameEl.textContent = hasName
+    ? `${rolePrefix}${p.name}${isMe ? ' (나)' : ''}`
+    : `${rolePrefix}이름 입력 중…${isMe ? ' (나)' : ''}`;
+
+  const stateEl = document.createElement('span');
+  stateEl.className = 'roster-state ' + (hasName ? 'waiting' : 'unnamed');
+  stateEl.textContent = hasName ? '🟢 대기 중' : '이름 미입력';
+
+  top.append(nameEl, stateEl);
+
+  const sub = document.createElement('div');
+  sub.className = 'roster-sub';
+  if (isMe) {
+    sub.textContent = hasName ? '친구들의 신청을 받을 수 있어요' : '위에서 이름을 저장해 주세요';
+  } else if (!hasName) {
+    sub.textContent = '친구가 이름을 입력하면 신청할 수 있어요';
+  } else {
+    sub.textContent = '대국 신청 가능';
   }
 
-  card.hidden = false;
-  list.replaceChildren(
-    ...activeMatches.map((r) => {
-      const item = document.createElement('div');
-      item.className = 'room-item';
+  const btnRow = document.createElement('div');
+  btnRow.className = 'roster-btn-row';
 
-      const info = document.createElement('div');
-      info.className = 'room-item-info';
+  if (isMe) {
+    const meBtn = document.createElement('button');
+    meBtn.className = 'taupe tiny-btn';
+    meBtn.disabled = true;
+    meBtn.textContent = hasName ? '🟢 대기 중 (나)' : '이름 입력 필요';
+    btnRow.append(meBtn);
+  } else if (incomingFromMap.has(p.player_id)) {
+    const inc = incomingFromMap.get(p.player_id);
+    const accBtn = document.createElement('button');
+    accBtn.className = 'green tiny-btn';
+    accBtn.textContent = '✅ 신청 수락';
+    accBtn.onclick = () => handleAcceptInvite(inc, accBtn);
+    btnRow.append(accBtn);
+  } else if (outgoingToIds.has(p.player_id)) {
+    const waitBtn = document.createElement('button');
+    waitBtn.className = 'blue tiny-btn';
+    waitBtn.disabled = true;
+    waitBtn.textContent = '⏳ 수락 대기 중…';
+    btnRow.append(waitBtn);
+  } else {
+    const reqBtn = document.createElement('button');
+    const hiddenTeacher = isTeacher && !teacherVisible;
+    reqBtn.className = (hiddenTeacher ? 'taupe' : 'green') + ' tiny-btn';
+    reqBtn.textContent = hiddenTeacher ? '🙈 보이기 켜고 신청' : '⚔️ 대국 신청';
+    reqBtn.disabled = !hasName || !onlineSettings.online_enabled || hiddenTeacher;
+    reqBtn.onclick = () => handleSendInvite(p, reqBtn);
+    btnRow.append(reqBtn);
+  }
 
-      const title = document.createElement('div');
-      title.className = 'room-item-title';
-      title.textContent = `⚫ ${r.black_name || '검은 돌'} vs ⚪ ${r.white_name || '흰 돌'}`;
+  card.append(top, sub, btnRow);
+  return card;
+}
 
-      const meta = document.createElement('div');
-      meta.className = 'room-item-meta';
-      meta.textContent = `${r.move_count}수 진행 중 · ${formatRelativeTime(r.updated_at)}`;
+function buildMatchCard(m) {
+  const roleById = new Map(m.players.map((p) => [p.player_id, p.role]));
+  const isMine = m.players.some((p) => p.player_id === profile.id);
 
-      info.append(title, meta);
+  const card = document.createElement('div');
+  card.className = 'roster-item playing match-card' + (isMine ? ' me' : '');
 
-      const actions = document.createElement('div');
-      actions.className = 'room-item-actions';
+  const top = document.createElement('div');
+  top.className = 'roster-item-top';
+  const stateEl = document.createElement('span');
+  stateEl.className = 'roster-state playing';
+  stateEl.textContent = '🔥 대국 중';
+  const movesEl = document.createElement('span');
+  movesEl.className = 'match-moves';
+  movesEl.textContent = m.move_count != null ? `${m.move_count}수째` : '';
+  top.append(stateEl, movesEl);
 
-      const watchBtn = document.createElement('button');
-      watchBtn.className = 'blue tiny-btn';
-      watchBtn.textContent = '👀 관전하기';
-      watchBtn.onclick = () => spectateRoom(r.room_code);
-      actions.append(watchBtn);
+  const label = (id, name, fallback) => {
+    const prefix = id && roleById.get(id) === 'teacher' ? '👩‍🏫 ' : '';
+    const me = id && id === profile.id ? ' (나)' : '';
+    return `${prefix}${name || fallback}${me}`;
+  };
+  const names = document.createElement('div');
+  names.className = 'match-names';
+  const black = document.createElement('span');
+  black.className = 'match-player';
+  black.textContent = `⚫ ${label(m.black_player_id, m.black_name, '검은 돌')}`;
+  const vs = document.createElement('span');
+  vs.className = 'match-vs';
+  vs.textContent = 'vs';
+  const white = document.createElement('span');
+  white.className = 'match-player';
+  white.textContent = `⚪ ${label(m.white_player_id, m.white_name, '흰 돌')}`;
+  names.append(black, vs, white);
 
-      if (isTeacher) {
-        const closeBtn = document.createElement('button');
-        closeBtn.className = 'danger tiny-btn';
-        closeBtn.textContent = '종료';
-        closeBtn.onclick = () => handleTeacherCloseRoom(r.room_code);
-        actions.append(closeBtn);
-      }
+  const btnRow = document.createElement('div');
+  btnRow.className = 'roster-btn-row';
+  if (m.room_code) {
+    const watchBtn = document.createElement('button');
+    watchBtn.className = 'blue tiny-btn';
+    watchBtn.textContent = isMine ? '↩ 내 대국으로' : '👀 관전';
+    watchBtn.onclick = () => spectateRoom(m.room_code);
+    btnRow.append(watchBtn);
+    if (isTeacher) {
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'danger tiny-btn';
+      closeBtn.textContent = '종료';
+      closeBtn.onclick = () => confirmTeacherCloseRoom(m);
+      btnRow.append(closeBtn);
+    }
+  } else {
+    const busyBtn = document.createElement('button');
+    busyBtn.className = 'taupe tiny-btn';
+    busyBtn.disabled = true;
+    busyBtn.textContent = '현재 대국 진행 중';
+    btnRow.append(busyBtn);
+  }
 
-      item.append(info, actions);
-      return item;
-    })
+  card.append(top, names, btnRow);
+  return card;
+}
+
+function confirmTeacherCloseRoom(m) {
+  dialog(
+    '이 대국을 종료할까요?',
+    `<p>⚫ <b>${escapeHtml(m.black_name || '검은 돌')}</b> vs ⚪ <b>${escapeHtml(
+      m.white_name || '흰 돌'
+    )}</b> 대국이 종료되고, 두 학생 모두 대기실로 돌아가요.</p>`,
+    [
+      ['취소', () => {}],
+      ['종료하기', () => handleTeacherCloseRoom(m.room_code)],
+    ]
   );
 }
 
@@ -1823,6 +1900,8 @@ async function spectateRoom(roomCode) {
 }
 
 async function launchOnlineGame(room) {
+  // Realtime notice and the polling safety net can both try to open the same match
+  if (screen === 'game' && mode === 'online' && onlineRoom?.room_code === room?.room_code) return;
   cancelAI();
   mode = 'online';
   replayMatch = null;
@@ -2125,7 +2204,6 @@ document.querySelectorAll('[data-rfilter]').forEach((btn) => {
   };
 });
 
-$('refreshRoomsBtn').onclick = refreshActiveMatches;
 
 $('humanFirst').onclick = () => {
   human = 1;

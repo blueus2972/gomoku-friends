@@ -105,3 +105,36 @@ test('filterVisibleRoster hides invisible teachers while keeping visible teacher
     ['t2', 's1', 't3']
   );
 });
+
+test('groupRosterByMatch puts both players of a game on one card', async () => {
+  const { groupRosterByMatch } = await import('./online-helpers.js');
+  const roster = [
+    { player_id: 'p-wait-0001', name: '대기', state: 'lobby' },
+    { player_id: 'p-black-001', name: '나현서', state: 'playing', room_code: 'ABCD12', opponent_name: '강채린' },
+    { player_id: 'p-white-001', name: '강채린', state: 'playing', room_code: 'ABCD12', opponent_name: '나현서' },
+    { player_id: 'p-solo-0001', name: '혼자', state: 'playing', room_code: null, opponent_name: '누구' },
+  ];
+  const rooms = [
+    {
+      room_code: 'ABCD12',
+      status: 'playing',
+      black_player_id: 'p-black-001',
+      black_name: '나현서',
+      white_player_id: 'p-white-001',
+      white_name: '강채린',
+      move_count: 5,
+    },
+  ];
+  const { singles, matches, playerCount } = groupRosterByMatch(roster, rooms);
+  assert.equal(singles.length, 1);
+  assert.equal(matches.length, 2);
+  assert.equal(playerCount, 3);
+  const game = matches.find((m) => m.room_code === 'ABCD12');
+  assert.equal(game.players.length, 2);
+  assert.equal(game.move_count, 5);
+  assert.equal(game.black_name, '나현서');
+  const solo = matches.find((m) => !m.room_code);
+  assert.equal(solo.black_name, '혼자');
+  assert.equal(solo.white_name, '누구');
+  assert.equal(solo.move_count, null);
+});

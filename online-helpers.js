@@ -136,3 +136,59 @@ export function filterVisibleRoster(entries = []) {
     return true;
   });
 }
+
+// Split the visible roster into individual (not playing) entries and one entry per match,
+// so the two players of the same game share a single card.
+export function groupRosterByMatch(roster = [], activeRooms = []) {
+  const roomsByCode = new Map();
+  for (const r of activeRooms) {
+    if (r && r.status === 'playing' && r.room_code) roomsByCode.set(r.room_code, r);
+  }
+
+  const singles = [];
+  const matchesByKey = new Map();
+
+  for (const p of roster) {
+    if (!p) continue;
+    if (p.state !== 'playing') {
+      singles.push(p);
+      continue;
+    }
+    const key = p.room_code || `solo:${p.player_id}`;
+    let match = matchesByKey.get(key);
+    if (!match) {
+      const room = p.room_code ? roomsByCode.get(p.room_code) : null;
+      match = {
+        key,
+        room_code: p.room_code || null,
+        black_player_id: room?.black_player_id || null,
+        black_name: room?.black_name || null,
+        white_player_id: room?.white_player_id || null,
+        white_name: room?.white_name || null,
+        move_count: room ? room.move_count || 0 : null,
+        players: [],
+      };
+      matchesByKey.set(key, match);
+    }
+    match.players.push(p);
+  }
+
+  const matches = [...matchesByKey.values()].map((m) => {
+    if (!m.black_name && !m.white_name) {
+      // No DB row (presence only): fall back to presence names
+      const first = m.players[0];
+      m.black_name = first?.name || null;
+      m.white_name = first?.opponent_name || m.players[1]?.name || null;
+    }
+    return m;
+  });
+
+  matches.sort(
+    (a, b) =>
+      (a.black_name || '').localeCompare(b.black_name || '', 'ko') ||
+      (a.white_name || '').localeCompare(b.white_name || '', 'ko')
+  );
+
+  const playerCount = matches.reduce((sum, m) => sum + m.players.length, 0);
+  return { singles, matches, playerCount };
+}

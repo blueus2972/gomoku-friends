@@ -157,6 +157,11 @@ input:focus{border-color:#4bafeb}
 .roster-btn-row{display:flex;gap:6px;align-items:center}
 .roster-btn-row button{flex:1}
 .roster-btn-row button.watch-btn{flex:0 0 auto}
+.match-moves{font-size:12px;font-weight:800;color:#b07a45}
+.match-names{display:flex;align-items:center;gap:6px;font-size:15px;font-weight:900;color:#493729;min-width:0}
+.match-player{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.match-player:last-child{text-align:right}
+.match-vs{flex:0 0 auto;font-size:12px;color:#a38b74;font-weight:800}
 .room-code-mini{font-family:monospace;font-size:13px;font-weight:800;background:#efe4d2;color:#5b4533;padding:2px 8px;border-radius:8px}
 .room-item-title{font-size:16px;font-weight:800;color:#493729}
 .room-item-meta{font-size:12px;color:#937b64}
