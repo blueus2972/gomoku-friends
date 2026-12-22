@@ -691,6 +691,7 @@ export async function saveMatchRecord(record) {
 
     const row = {
       mode: record.mode,
+      game_type: ['omok', 'chess', 'janggi', 'yut'].includes(record.game_type) ? record.game_type : 'omok',
       room_code: record.room_code ? normalizeRoomCode(record.room_code) : null,
       round_no: Number.isInteger(record.round_no) && record.round_no >= 1 ? record.round_no : 1,
       black_name: blackName,
@@ -699,8 +700,12 @@ export async function saveMatchRecord(record) {
       white_player_id: record.white_player_id || null,
       winner,
       winner_name: sanitizeNickname(record.winner_name || winnerName) || winnerName,
-      reason: ['five', 'draw', 'resign'].includes(record.reason) ? record.reason : 'five',
-      move_count: Math.max(0, Math.min(225, Number(record.move_count ?? record.moves?.length ?? 0))),
+      reason: ['five', 'draw', 'resign', 'checkmate', 'stalemate', 'score', 'goal'].includes(record.reason)
+        ? record.reason
+        : winner === 0
+        ? 'draw'
+        : 'five',
+      move_count: Math.max(0, Math.min(1000, Number(record.move_count ?? record.moves?.length ?? 0))),
       moves: Array.isArray(record.moves) ? record.moves : [],
       winning_line: Array.isArray(record.winning_line) ? record.winning_line : [],
       ai_level: record.mode === 'ai' && [0, 1, 2].includes(record.ai_level) ? record.ai_level : null,

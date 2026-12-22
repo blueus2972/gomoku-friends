@@ -400,3 +400,8 @@ dialog ol{padding-left:20px}
 .rules-body ul{margin:4px 0;padding-left:18px}
 .rules-common{font-size:13px;color:#7a6650;text-align:left;border-top:1px dashed #e0cfb6;padding-top:8px;margin-bottom:0}
 @media (max-width:560px){.game-strip li{min-width:70px;padding:8px}.game-strip small{display:none}}
+.setup-games{margin:6px auto 14px;flex-wrap:wrap}
+.setup-games button{min-width:84px}
+.pvp-start{text-align:center;margin:18px auto 0;max-width:460px}
+.pvp-start p{font-weight:bold;margin:0 0 14px}
+.pvp-start .big{width:min(360px,90%)}

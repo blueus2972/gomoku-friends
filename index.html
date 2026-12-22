@@ -27,29 +27,41 @@
     </div>
     <div class="homebuttons">
       <button id="onlineBtn" class="big green">🌐 온라인 친구와 대결</button>
-      <button id="ai" class="big blue">🤖 컴퓨터와 오목</button>
-      <button id="pvp" class="big pink">👫 짝과 오목</button>
+      <button id="ai" class="big blue">🤖 컴퓨터와 대결</button>
+      <button id="pvp" class="big pink">👫 짝과 대결</button>
       <div class="subbuttons">
         <button id="historyBtn" class="gold">🏆 대국 기록</button>
         <button id="rules" class="taupe">📖 규칙 알아보기</button>
       </div>
     </div>
-    <p class="homefoot">온라인 대결에서는 네 게임 중 골라서 신청해요. 기록은 게임별 랭킹에 자동 저장돼요.</p>
+    <p class="homefoot">네 게임 모두 온라인 친구, 컴퓨터, 짝과 함께 할 수 있어요. 기록은 자동 저장돼요.</p>
   </section>
 
   <!-- 컴퓨터 난이도 선택 -->
   <section id="setup" class="screen setup" hidden>
     <button class="back taupe" data-home>← 처음으로</button>
     <div class="setupintro">
-      <span class="eyebrow">나에게 딱 맞는 도전</span>
-      <h2>어떤 컴퓨터와<br>겨뤄 볼까요?</h2>
-      <p>누가 먼저 둘까요? <b>먼저 두는 사람이 검은 돌</b></p>
-      <div class="seg">
-        <button id="humanFirst" class="selected" aria-pressed="true">⚫ 내가 먼저</button>
-        <button id="aiFirst" aria-pressed="false">⚪ 컴퓨터 먼저</button>
+      <span id="setupEyebrow" class="eyebrow">나에게 딱 맞는 도전</span>
+      <h2 id="setupTitle">어떤 게임, 어떤 컴퓨터와<br>겨뤄 볼까요?</h2>
+      <div class="seg setup-games" role="group" aria-label="게임 고르기">
+        <button data-sgame="omok" class="selected" aria-pressed="true">⚫ 오목</button>
+        <button data-sgame="chess" aria-pressed="false">♞ 체스</button>
+        <button data-sgame="janggi" aria-pressed="false">🐎 장기</button>
+        <button data-sgame="yut" aria-pressed="false">🎲 윷놀이</button>
+      </div>
+      <div id="aiOptions">
+        <p id="firstHint">누가 먼저 할까요? 먼저 두는 사람이 <b>검은 돌</b></p>
+        <div class="seg">
+          <button id="humanFirst" class="selected" aria-pressed="true">⚫ 내가 먼저</button>
+          <button id="aiFirst" aria-pressed="false">⚪ 컴퓨터 먼저</button>
+        </div>
       </div>
     </div>
-    <div class="levels">
+    <div id="pvpStart" class="pvp-start" hidden>
+      <p id="pvpHint"></p>
+      <button id="pvpGo" class="big pink">👫 시작하기</button>
+    </div>
+    <div id="levels" class="levels">
       <button data-level="0"><span>🐣</span><h3>초급</h3><p>처음 해 봐요</p><small>천천히 감을 익혀요</small></button>
       <button data-level="1"><span>🐥</span><h3>중급</h3><p>조금 해 봤어요</p><small>공격도, 수비도 차근차근</small></button>
       <button data-level="2"><span>🦅</span><h3>고급</h3><p>자신 있어요!</p><small>다음 수까지 생각해요</small></button>

@@ -12,6 +12,7 @@ import { gameBadge, getGame, seatInfo, GAME_ORDER } from './games.js';
 import * as chess from './chess.js';
 import * as janggi from './janggi.js';
 import * as yut from './yut.js';
+import { choosePieceMove, chooseYutAction } from './piece-ai.js';
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -65,6 +66,7 @@ let timer = null;
 let sound = true;
 let audio;
 let stats = { ai: [0, 0], pvp: [0, 0] };
+let localGame = 'omok'; // game picked on the setup screen for computer / pair play
 let session = null;
 let screen = 'home';
 let winning = [];
@@ -144,7 +146,7 @@ function save() {
   try {
     const localSession =
       screen === 'game' && (mode === 'ai' || mode === 'pvp')
-        ? { mode, level, human, moves, over, winning }
+        ? { mode, level, human, moves, over, winning, gameType }
         : session;
     localStorage.setItem('gomoku-friends-v1', JSON.stringify({ stats, sound, session: localSession }));
   } catch {}
@@ -183,6 +185,7 @@ function show(id) {
     $(name).hidden = name !== id;
   }
   if (id === 'home') renderContinue();
+  if (id === 'setup') updateSetup();
 
   const stayingInOnlineArena = id === 'lobby' || (id === 'game' && mode === 'online');
   if (!stayingInOnlineArena) {
@@ -245,23 +248,142 @@ function restore() {
   if (!session) return;
   const s = session;
   mode = s.mode;
-  gameType = 'omok';
+  gameType = s.gameType || 'omok';
+  localGame = gameType;
   level = s.level;
   human = s.human;
   moves = s.moves;
   over = s.over;
   winning = s.winning || [];
   board = fresh();
-  for (const m of moves) board[m.i] = m.c;
-  turn = (moves.length % 2) + 1;
+  resetLocalGameState();
+  if (gameType === 'omok') {
+    for (const m of moves) board[m.i] = m.c;
+    turn = (moves.length % 2) + 1;
+  }
   show('game');
   render();
   scheduleAI();
 }
 
+// Chess / janggi / yut state rebuilt from `moves` for computer and pair play
+function resetLocalGameState() {
+  pieceSelected = null;
+  yutSelected = null;
+  yutShownThrow = moves.length ? Infinity : -1;
+  pieceFlip = isPieceGame() && mode === 'ai' && human === 2;
+  if (isPieceGame()) pieceState = gameRules().replay(moves);
+  if (gameType === 'yut') yutState = yut.replay(moves);
+}
+
+const isLocal = () => mode === 'ai' || mode === 'pvp';
+
+// Seat whose turn it is in a computer / pair game
+function localTurnSeat() {
+  if (isPieceGame()) return gameRules().sideSeat(pieceState.turn);
+  if (gameType === 'yut') return yutState.turn;
+  return turn;
+}
+
+function localCanAct() {
+  return isLocal() && screen === 'game' && !over && !thinking && (mode === 'pvp' || localTurnSeat() === human);
+}
+
+// Seat the person at this device is moving for right now
+const actingSeat = () => (mode === 'online' ? onlineRole.color : localTurnSeat());
+
+function statsKey() {
+  const key = gameType === 'omok' ? mode : `${mode}:${gameType}`;
+  stats[key] ??= [0, 0];
+  return key;
+}
+
+function localNames() {
+  const me = profile.name || '나';
+  if (mode === 'ai') return { [human]: me, [3 - human]: `컴퓨터 (${AI_SHORT[level]})` };
+  return { 1: seatInfo(gameType, 1).name, 2: seatInfo(gameType, 2).name };
+}
+
+function placeLocalPiece(move) {
+  const seat = localTurnSeat();
+  const next = gameRules().applyMove(pieceState, move);
+  const status = gameRules().gameStatus(next);
+  pieceSelected = null;
+  pieceState = next;
+  moves = [...moves, gameRules().toStoredMove(move, seat)];
+  tone(status.reason === 'checkmate');
+  $('message').textContent = pieceMoveMessage(moves);
+  if (status.over) {
+    finishLocal(status.winner ? gameRules().sideSeat(status.winner) : 0, status.reason);
+    return;
+  }
+  render();
+  save();
+  scheduleAI();
+}
+
+function localYutAppend(entry) {
+  const seat = yutState.turn;
+  moves = [...moves, { ...entry, c: seat }];
+  yutState = yut.replay(moves);
+  if (entry.k === 't') tone();
+  $('message').textContent = yutEntryMessage(moves);
+  if (yutState.winner) {
+    finishLocal(yutState.winner, 'goal');
+    return;
+  }
+  render();
+  save();
+  scheduleAI();
+}
+
+function localResultText(winner, reason) {
+  const lead =
+    reason === 'checkmate'
+      ? gameType === 'janggi'
+        ? '외통! '
+        : '체크메이트! '
+      : reason === 'score'
+      ? `${janggi.MOVE_LIMIT}수가 지나 점수로 `
+      : reason === 'goal'
+      ? '말 4개가 모두 들어왔어요! '
+      : '';
+  if (!winner) {
+    const why = gameRules()?.DRAW_REASON_TEXT?.[reason];
+    return why ? `무승부예요. (${why})` : '무승부예요.';
+  }
+  if (mode === 'ai') return lead + (winner === human ? '내가 이겼어요!' : '컴퓨터가 이겼어요!');
+  return `${lead}${seatInfo(gameType, winner).name} 승리!`;
+}
+
+// End of a chess / janggi / yut game against the computer or a partner
+function finishLocal(winner, reason) {
+  over = true;
+  if (winner) {
+    const idx = mode === 'ai' ? (winner === human ? 0 : 1) : winner - 1;
+    stats[statsKey()][idx]++;
+  }
+  const text = localResultText(winner, reason);
+  $('message').textContent = text;
+  if (winner) tone(true);
+  render();
+  save();
+  persistLocalMatch(winner, reason);
+  dialog(
+    winner ? '대국 끝! 🎉' : '무승부예요 🤝',
+    `<p class="victory">${winner ? seatInfo(gameType, winner).icon : '🤝'}</p><p style="text-align:center"><b>${escapeHtml(
+      text
+    )}</b><br>멋진 한판이었어요. 대국 기록이 Supabase에 저장돼요!</p>`,
+    [
+      ['판 살펴보기', () => {}],
+      ['다시 대결', startLocal],
+    ]
+  );
+}
+
 function startLocal() {
   cancelAI();
-  gameType = 'omok';
+  gameType = localGame;
   onlineRoom = null;
   replayMatch = null;
   board = fresh();
@@ -270,6 +392,7 @@ function startLocal() {
   over = false;
   winning = [];
   session = null;
+  resetLocalGameState();
   show('game');
   $('message').textContent = '좋은 한판, 시작해 볼까요?';
   render();
@@ -425,13 +548,15 @@ yutPanel.innerHTML = `
 yutPanel.querySelector('.yut-throw-btn').onclick = () => yutThrowNow();
 
 function myYutTurn() {
+  if (isLocal()) return gameType === 'yut' && localCanAct();
   return mode === 'online' && gameType === 'yut' && isMyOnlineTurn() && yutState.turn === onlineRole.color;
 }
 
 function yutMovable() {
   if (!myYutTurn() || !yutSelected) return [];
-  const info = yut.turnInfo(moves, onlineRole.color);
-  return info.canMove ? yut.movablePieces(yutState.pieces, onlineRole.color, yutSelected) : [];
+  const seat = actingSeat();
+  const info = yut.turnInfo(moves, seat);
+  return info.canMove ? yut.movablePieces(yutState.pieces, seat, yutSelected) : [];
 }
 
 function showYutPreview(seat, p) {
@@ -454,7 +579,8 @@ function showYutPreview(seat, p) {
 
 function renderYutBoard() {
   const st = yutState;
-  const viewer = mode === 'online' ? onlineRole?.color || 0 : 0;
+  const viewer =
+    mode === 'online' ? onlineRole?.color || 0 : mode === 'ai' ? human : mode === 'pvp' ? yutState.turn : 0;
   const myTurn = myYutTurn();
   const info = myTurn ? yut.turnInfo(moves, viewer) : null;
   if (!info || !info.unused.includes(yutSelected)) yutSelected = info?.unused[0] || null;
@@ -504,7 +630,7 @@ function renderYutBoard() {
     box.replaceChildren();
     const title = document.createElement('span');
     title.className = 'yut-side-name';
-    title.textContent = `${seatInfo('yut', seat).icon} ${name || seatInfo('yut', seat).name}${seat === viewer ? ' (나)' : ''}`;
+    title.textContent = `${seatInfo('yut', seat).icon} ${name || seatInfo('yut', seat).name}${seat === viewer && mode !== 'pvp' ? ' (나)' : ''}`;
     const wait = document.createElement('span');
     wait.className = 'yut-home';
     wait.innerHTML = `대기 ${`<i class="dot seat${seat}"></i>`.repeat(home) || '없음'}`;
@@ -550,7 +676,7 @@ function renderYutBoard() {
   }
 
   const throwBtn = yutPanel.querySelector('.yut-throw-btn');
-  throwBtn.hidden = mode !== 'online' || viewer === 0;
+  throwBtn.hidden = mode === 'replay' || (mode === 'online' && viewer === 0);
   throwBtn.disabled = !info || !info.canThrow || onlineSubmitting;
   throwBtn.textContent = info && !info.mustThrow && info.canThrow ? '🎲 한 번 더 던지기' : '🎲 윷 던지기';
 
@@ -590,6 +716,10 @@ function renderYutBoard() {
 
 async function yutThrowNow() {
   if (!myYutTurn() || onlineSubmitting) return;
+  if (isLocal()) {
+    localYutAppend({ k: 't', ...yut.throwSticks() });
+    return;
+  }
   onlineSubmitting = true;
   render();
   try {
@@ -605,7 +735,7 @@ async function yutThrowNow() {
 }
 
 function yutMoveNow(p) {
-  const seat = onlineRole.color;
+  const seat = actingSeat();
   const res = yut.movePiece(yutState.pieces, seat, p, yutSelected);
   if (!res) return;
   const win = yut.doneCount(res.pieces, seat) === yut.PIECES;
@@ -615,6 +745,10 @@ function yutMoveNow(p) {
 
 async function yutSend(move, result = null) {
   if (!myYutTurn() || onlineSubmitting) return;
+  if (isLocal()) {
+    localYutAppend(move);
+    return;
+  }
   onlineSubmitting = true;
   render();
   try {
@@ -631,6 +765,7 @@ async function yutSend(move, result = null) {
 }
 
 function yutNames() {
+  if (isLocal()) return localNames();
   const src = mode === 'replay' ? replayMatch : onlineRoom;
   return { 1: src?.black_name, 2: src?.white_name };
 }
@@ -642,6 +777,7 @@ function yutEntryMessage(allMoves, count = allMoves.length) {
 }
 
 function myPieceTurn() {
+  if (isLocal()) return isPieceGame() && localCanAct();
   return (
     mode === 'online' &&
     isPieceGame() &&
@@ -699,10 +835,10 @@ function renderChessBoard() {
 }
 
 function onPieceCellClick(sq) {
-  if (mode !== 'online' || !isPieceGame() || $('dialog').open) return;
+  if (!isPieceGame() || $('dialog').open) return;
   if (!myPieceTurn()) return;
   const st = pieceState;
-  const side = gameRules().seatSide(onlineRole.color);
+  const side = gameRules().seatSide(actingSeat());
 
   if (pieceSelected != null) {
     const options = gameRules().legalMovesFrom(st, pieceSelected).filter((m) => m.to === sq);
@@ -743,6 +879,10 @@ function askChessPromotion(from, to) {
 
 async function placeOnlinePiece(move) {
   if (!myPieceTurn()) return;
+  if (isLocal()) {
+    placeLocalPiece(move);
+    return;
+  }
   const seat = onlineRole.color;
   const stored = gameRules().toStoredMove(move, seat);
   const next = gameRules().applyMove(pieceState, move);
@@ -925,28 +1065,36 @@ function render() {
 
   // Local AI / PvP sidebar
   $('onlineNotice').hidden = true;
+  const gLabel = getGame(gameType).label;
   $('badge').textContent =
-    mode === 'ai' ? `🤖 컴퓨터와 대결 · ${AI_NAMES[level]}` : '👫 짝과 대결 · 함께 한판';
+    mode === 'ai' ? `🤖 컴퓨터와 ${gLabel} · ${AI_NAMES[level]}` : `👫 짝과 ${gLabel} · 함께 한판`;
 
-  const myturn = mode === 'pvp' || turn === human;
-  $('turn').className = 'turn ' + (turn === 1 ? 'black' : 'white');
-  $('avatar').textContent = turn === 1 ? '●' : '○';
+  const seatNow = localTurnSeat();
+  const seatName = seatInfo(gameType, seatNow).name;
+  const myturn = mode === 'pvp' || seatNow === human;
+  const darkSeat = gameType === 'omok' ? 1 : gameType === 'chess' ? 2 : 0;
+  $('turn').className = 'turn ' + (seatNow === darkSeat ? 'black' : 'white');
+  $('avatar').textContent = gameType === 'omok' ? (seatNow === 1 ? '●' : '○') : seatInfo(gameType, seatNow).icon;
   $('turnTitle').textContent = over
     ? '대국이 끝났어요!'
     : thinking
     ? '생각하고 있어요…'
     : mode === 'pvp'
-    ? `${turn === 1 ? '검은' : '흰'} 돌 차례예요!`
+    ? `${seatName} 차례예요!`
     : myturn
     ? '내 차례예요!'
     : '컴퓨터 차례예요!';
   $('turnText').textContent = over
     ? '다시 시작하면 새로운 한판!'
-    : `${turn === 1 ? '검은' : '흰'} 돌을 놓을 곳을 ${myturn ? '눌러요' : '고르고 있어요'}`;
+    : gameType === 'omok'
+    ? `${seatNow === 1 ? '검은' : '흰'} 돌을 놓을 곳을 ${myturn ? '눌러요' : '고르고 있어요'}`
+    : gameType === 'yut'
+    ? `${seatName}: 윷을 던지고 말을 옮겨요`
+    : `${seatInfo(gameType, seatNow).short} 말을 골라 움직여요`;
 
   $('undo').textContent = '↩ 무르기';
   $('undo').className = 'blue';
-  $('undo').hidden = false;
+  $('undo').hidden = gameType === 'yut';
   $('undo').disabled = !moves.length;
 
   $('restart').textContent = '↻ 다시 시작';
@@ -957,9 +1105,11 @@ function render() {
   $('change').className = 'purple';
   $('change').disabled = false;
 
-  const s = stats[mode];
-  $('score').innerHTML = `${mode === 'ai' ? '나' : '⚫ 검은 돌'} <strong>${s[0]}</strong> : <strong>${s[1]}</strong> ${
-    mode === 'ai' ? '컴퓨터' : '흰 돌 ⚪'
+  const s = stats[statsKey()];
+  const s1 = seatInfo(gameType, 1);
+  const s2 = seatInfo(gameType, 2);
+  $('score').innerHTML = `${mode === 'ai' ? '나' : `${s1.icon} ${s1.short}`} <strong>${s[0]}</strong> : <strong>${s[1]}</strong> ${
+    mode === 'ai' ? '컴퓨터' : `${s2.short} ${s2.icon}`
   }`;
 }
 
@@ -1197,7 +1347,7 @@ async function place(i, computer = false) {
     over = true;
     const winner = turn;
     const index = mode === 'ai' ? (winner === human ? 0 : 1) : winner - 1;
-    stats[mode][index]++;
+    stats[statsKey()][index]++;
     const text =
       mode === 'ai'
         ? winner === human
@@ -1248,11 +1398,12 @@ async function place(i, computer = false) {
 function persistLocalMatch(winner, reason) {
   const myName = profile.name || '나';
   const aiLabel = `컴퓨터 (${AI_SHORT[level]})`;
-  const blackName = mode === 'ai' ? (human === 1 ? myName : aiLabel) : '검은 돌';
-  const whiteName = mode === 'ai' ? (human === 2 ? myName : aiLabel) : '흰 돌';
+  const blackName = mode === 'ai' ? (human === 1 ? myName : aiLabel) : seatInfo(gameType, 1).name;
+  const whiteName = mode === 'ai' ? (human === 2 ? myName : aiLabel) : seatInfo(gameType, 2).name;
 
   saveMatchRecord({
     mode,
+    game_type: gameType,
     black_name: blackName,
     white_name: whiteName,
     black_player_id: mode === 'ai' && human === 1 ? profile.id : null,
@@ -1261,7 +1412,7 @@ function persistLocalMatch(winner, reason) {
     reason,
     move_count: moves.length,
     moves,
-    winning_line: winning,
+    winning_line: gameType === 'omok' ? winning : [],
     ai_level: mode === 'ai' ? level : null,
   });
 }
@@ -1477,9 +1628,26 @@ async function returnToLobbyAfterMatch(noticeMsg = '') {
 }
 
 function scheduleAI() {
-  if (screen !== 'game' || mode !== 'ai' || over || turn === human || timer || $('dialog').open) return;
+  if (screen !== 'game' || mode !== 'ai' || over || timer || $('dialog').open) return;
+  if (localTurnSeat() === human) return;
   thinking = true;
   render();
+  if (gameType !== 'omok') {
+    timer = setTimeout(() => {
+      timer = null;
+      thinking = false;
+      if (isPieceGame()) {
+        const m = choosePieceMove(gameRules(), pieceState, level, gameType);
+        if (m) placeLocalPiece(m);
+        return;
+      }
+      const a = chooseYutAction(moves, yutState.pieces, yutState.turn, level);
+      if (a.action === 'throw') localYutAppend({ k: 't', ...yut.throwSticks() });
+      else if (a.action === 'pass') localYutAppend({ k: 'x', r: a.r });
+      else localYutAppend({ k: 'm', r: a.r, p: a.p, cap: a.cap });
+    }, gameType === 'yut' ? 800 : 450);
+    return;
+  }
   timer = setTimeout(() => {
     timer = null;
     const i = chooseMove(board, turn, level);
@@ -1493,14 +1661,47 @@ function scheduleAI() {
   }, 400);
 }
 
+function undoLocalPieces() {
+  if (!moves.length || gameType === 'yut') return;
+  if (over) {
+    const st = gameRules().gameStatus(pieceState);
+    if (st.winner) {
+      const w = gameRules().sideSeat(st.winner);
+      const key = statsKey();
+      const idx = mode === 'ai' ? (w === human ? 0 : 1) : w - 1;
+      stats[key][idx] = Math.max(0, stats[key][idx] - 1);
+    }
+  }
+  let next = moves.slice(0, -1);
+  if (mode === 'ai') {
+    while (next.length && gameRules().sideSeat(gameRules().replay(next).turn) !== human) next = next.slice(0, -1);
+    if (gameRules().sideSeat(gameRules().replay(next).turn) !== human) {
+      $('message').textContent = '컴퓨터의 첫 수예요. 내가 둔 뒤 무를 수 있어요.';
+      scheduleAI();
+      return;
+    }
+  }
+  moves = next;
+  over = false;
+  resetLocalGameState();
+  $('message').textContent = '이전 수로 돌아왔어요. 다시 생각해 보세요.';
+  render();
+  save();
+  scheduleAI();
+}
+
 function undoLocal() {
   cancelAI();
+  if (gameType !== 'omok') {
+    undoLocalPieces();
+    return;
+  }
   if (!moves.length) return;
   const wasOver = over;
   if (wasOver && winning.length) {
     const c = board[winning[0]];
     const idx = mode === 'ai' ? (c === human ? 0 : 1) : c - 1;
-    stats[mode][idx] = Math.max(0, stats[mode][idx] - 1);
+    stats[statsKey()][idx] = Math.max(0, stats[statsKey()][idx] - 1);
   }
   let count = 1;
   if (mode === 'ai') {
@@ -1564,7 +1765,6 @@ const RULES_HTML = {
       <li>돌은 칸 안이 아니라 <b>선이 만나는 곳</b>에 놓아요.</li>
       <li><b>3·3은 금지!</b> 양끝이 빈 이어진 세 돌이 두 방향에서 동시에 생기는 자리는 양쪽 모두 놓을 수 없어요. ×로 표시해요.</li>
       <li>판이 꽉 차서 더 놓을 곳이 없으면 무승부예요.</li>
-      <li>오목은 <b>컴퓨터와 대결</b>, <b>짝과 대결</b>(한 기기에서 둘이)로도 할 수 있어요.</li>
     </ol>`,
   chess: `<ol>
       <li>신청한 친구가 <b>백(흰 말)</b>, 수락한 친구가 <b>흑(검은 말)</b>이에요. 백이 먼저 둬요.</li>
@@ -1614,7 +1814,8 @@ const RULES_HTML = {
     </ol>`,
 };
 const RULES_COMMON = `<p class="rules-common"><b>온라인 대결</b>: 선생님이 대국장을 열면, 대기실에서 <b>신청할 게임</b>을 고르고 친구에게 <b>신청</b> → 친구가 <b>수락</b>하면 바로 시작해요.
-  승패가 정해진 뒤 한 사람이라도 <b>대국 나가기</b>를 누르면 두 사람 모두 대기실로 돌아가요. 결과는 게임별 랭킹에 저장돼요.</p>`;
+  승패가 정해진 뒤 한 사람이라도 <b>대국 나가기</b>를 누르면 두 사람 모두 대기실로 돌아가요. 결과는 게임별 랭킹에 저장돼요.<br>
+  <b>컴퓨터와 대결</b>, <b>짝과 대결</b>(한 기기에서 둘이 번갈아)로도 네 게임을 모두 할 수 있어요.</p>`;
 
 function rules(type = 'omok') {
   const start = RULES_HTML[type] ? type : 'omok';
@@ -2903,7 +3104,7 @@ $('ai').onclick = () => {
 };
 $('pvp').onclick = () => {
   mode = 'pvp';
-  startLocal();
+  show('setup');
 };
 $('historyBtn').onclick = () => openHistory('online');
 $('lobbyHistoryBtn').onclick = () => openHistory('online');
@@ -2983,6 +3184,37 @@ document.querySelectorAll('[data-rfilter]').forEach((btn) => {
 });
 
 
+const SETUP_FIRST = {
+  omok: '먼저 두는 사람이 <b>검은 돌</b>',
+  chess: '먼저 두는 사람이 <b>백(흰 말)</b>',
+  janggi: '먼저 두는 쪽이 <b>초(초록 말)</b>',
+  yut: '먼저 던지는 쪽이 <b>파랑 말</b>',
+};
+function updateSetup() {
+  const ai = mode === 'ai';
+  document.querySelectorAll('[data-sgame]').forEach((b) => {
+    const on = b.dataset.sgame === localGame;
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('setupTitle').innerHTML = ai ? '어떤 게임, 어떤 컴퓨터와<br>겨뤄 볼까요?' : '짝과 어떤 게임을<br>해 볼까요?';
+  $('setupEyebrow').textContent = ai ? '나에게 딱 맞는 도전' : '한 기기에서 둘이 번갈아';
+  $('aiOptions').hidden = !ai;
+  $('levels').hidden = !ai;
+  $('pvpStart').hidden = ai;
+  $('firstHint').innerHTML = `누가 먼저 할까요? ${SETUP_FIRST[localGame]}`;
+  $('pvpHint').innerHTML = `${SETUP_FIRST[localGame]}예요. 차례가 되면 번갈아 가며 화면을 눌러요.`;
+  $('humanFirst').textContent = `${seatInfo(localGame, 1).icon} 내가 먼저`;
+  $('aiFirst').textContent = `${seatInfo(localGame, 2).icon} 컴퓨터 먼저`;
+}
+document.querySelectorAll('[data-sgame]').forEach((b) => {
+  b.onclick = () => {
+    localGame = b.dataset.sgame;
+    updateSetup();
+  };
+});
+$('pvpGo').onclick = startLocal;
+
 $('humanFirst').onclick = () => {
   human = 1;
   updateFirst();
@@ -3024,7 +3256,7 @@ $('replayLast').onclick = () => setReplayStep(moves.length);
 document.querySelectorAll('[data-home]').forEach((b) => {
   b.onclick = async () => {
     if (screen === 'game' && (mode === 'ai' || mode === 'pvp')) {
-      session = { mode, level, human, moves: structuredClone(moves), over, winning };
+      session = { mode, level, human, moves: structuredClone(moves), over, winning, gameType };
       save();
       show('home');
       return;
@@ -3113,10 +3345,10 @@ $('change').onclick = async () => {
     return;
   }
   if (mode === 'pvp') {
-    rules('omok');
+    rules(gameType);
     return;
   }
-  session = { mode, level, human, moves: structuredClone(moves), over, winning };
+  session = { mode, level, human, moves: structuredClone(moves), over, winning, gameType };
   save();
   show('setup');
 };
