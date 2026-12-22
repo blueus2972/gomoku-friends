@@ -10,6 +10,7 @@ const ASSETS = [
   'janggi.js',
   'yut.js',
   'piece-ai.js',
+  'piece-art.js',
   'config.js',
   'online-helpers.js',
   'online.js',

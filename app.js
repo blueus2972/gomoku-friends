@@ -13,6 +13,9 @@ import * as chess from './chess.js';
 import * as janggi from './janggi.js';
 import * as yut from './yut.js';
 import { choosePieceMove, chooseYutAction } from './piece-ai.js';
+import { ensureArtDefs, chessPieceSVG, janggiPieceSVG, yutStickHTML } from './piece-art.js';
+
+ensureArtDefs();
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -172,6 +175,25 @@ function tone(won = false) {
   } catch {}
 }
 
+// Short wooden knock when a yut stick lands
+function clack() {
+  if (!sound) return;
+  try {
+    audio ??= new AudioContext();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.connect(gain).connect(audio.destination);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320 + Math.random() * 120, t);
+    osc.frequency.exponentialRampToValueAtTime(110, t + 0.07);
+    gain.gain.setValueAtTime(0.09, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.start(t);
+    osc.stop(t + 0.09);
+  } catch {}
+}
+
 function cancelAI() {
   clearTimeout(timer);
   timer = null;
@@ -270,7 +292,7 @@ function restore() {
 function resetLocalGameState() {
   pieceSelected = null;
   yutSelected = null;
-  yutShownThrow = moves.length ? Infinity : -1;
+  yutShownThrow = moves.map((m) => m?.k).lastIndexOf('t');
   pieceFlip = isPieceGame() && mode === 'ai' && human === 2;
   if (isPieceGame()) pieceState = gameRules().replay(moves);
   if (gameType === 'yut') yutState = yut.replay(moves);
@@ -491,7 +513,7 @@ function renderJanggiBoard() {
       const s = document.createElement('span');
       const size = piece[1] === 'K' ? 'big' : piece[1] === 'A' || piece[1] === 'P' ? 'small' : 'mid';
       s.className = `janggi-piece ${piece[0] === 'c' ? 'cho' : 'han'} ${size}`;
-      s.textContent = janggi.pieceLabel(piece);
+      s.innerHTML = janggiPieceSVG(piece[0], janggi.pieceLabel(piece));
       b.append(s);
     }
     const pieceText = piece ? `${janggi.SIDE_NAMES[piece[0]]} ${janggi.pieceName(piece)}` : '빈 자리';
@@ -539,7 +561,7 @@ const yutPanel = $('yutPanel');
 yutPanel.innerHTML = `
   <div class="yut-side" data-seat="2"></div>
   <div class="yut-throw">
-    <div class="yut-sticks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="yut-sticks" aria-hidden="true">${[0, 1, 2, 3].map((i) => yutStickHTML(i === 0)).join('')}</div>
     <b class="yut-result" aria-live="polite"></b>
     <button class="yut-throw-btn green" type="button">🎲 윷 던지기</button>
   </div>
@@ -552,8 +574,11 @@ function myYutTurn() {
   return mode === 'online' && gameType === 'yut' && isMyOnlineTurn() && yutState.turn === onlineRole.color;
 }
 
+let yutAnimUntil = 0; // sticks are in the air until this time
+const yutAnimating = () => performance.now() < yutAnimUntil;
+
 function yutMovable() {
-  if (!myYutTurn() || !yutSelected) return [];
+  if (!myYutTurn() || !yutSelected || yutAnimating()) return [];
   const seat = actingSeat();
   const info = yut.turnInfo(moves, seat);
   return info.canMove ? yut.movablePieces(yutState.pieces, seat, yutSelected) : [];
@@ -577,7 +602,57 @@ function showYutPreview(seat, p) {
   }
 }
 
+// Where each stick ends up: flat side up or round back up, with a small tilt
+function stickPose(idx, i, flat) {
+  const tilt = ((idx * 37 + i * 53) % 25) - 12;
+  const dx = ((idx * 13 + i * 29) % 11) - 5;
+  return { tilt, dx, fin: flat ? 0 : 180 };
+}
+
+function setStickPose(lastThrow, idx, animate) {
+  const sticks = yutPanel.querySelectorAll('.yut-stick');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let longest = 0;
+  sticks.forEach((el, i) => {
+    const flat = lastThrow ? Boolean(lastThrow.s?.[i]) : false;
+    const { tilt, dx, fin } = lastThrow ? stickPose(idx, i, flat) : { tilt: 0, dx: 0, fin: 180 };
+    el.style.transform = `translate(${dx}px,0) rotateZ(${tilt}deg) rotateY(${fin}deg)`;
+    if (!animate || reduce || !el.animate) return;
+    const turns = 2 + ((idx + i) % 3);
+    const spin = turns * 360 + fin;
+    const duration = 1150 + i * 90;
+    longest = Math.max(longest, duration);
+    el.animate(
+      [
+        { transform: 'translate(0,0) rotateZ(0deg) rotateY(0deg)' },
+        { transform: `translate(${dx / 2}px,-96px) rotateZ(${dx * 9}deg) rotateY(${spin / 2}deg)`, offset: 0.42, easing: 'ease-in' },
+        { transform: `translate(${dx}px,0) rotateZ(${tilt}deg) rotateY(${spin - 120}deg)`, offset: 0.76, easing: 'ease-out' },
+        { transform: `translate(${dx}px,-13px) rotateZ(${tilt}deg) rotateY(${spin - 30}deg)`, offset: 0.88, easing: 'ease-in' },
+        { transform: `translate(${dx}px,0) rotateZ(${tilt}deg) rotateY(${spin}deg)` },
+      ],
+      { duration, easing: 'linear' }
+    );
+    setTimeout(() => clack(), duration * 0.76);
+  });
+  if (longest) {
+    yutAnimUntil = performance.now() + longest;
+    setTimeout(() => {
+      const box = yutPanel.querySelector('.yut-throw');
+      box.classList.remove('thrown');
+      void box.offsetWidth;
+      box.classList.add('thrown');
+      render();
+    }, longest + 30);
+  }
+}
+
 function renderYutBoard() {
+  // A new throw: keep moves locked until the sticks have landed
+  const shownLog = mode === 'replay' ? moves.slice(0, replayStep) : moves;
+  const newest = shownLog.map((m) => m?.k).lastIndexOf('t');
+  if (newest >= 0 && newest !== yutShownThrow && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    yutAnimUntil = performance.now() + 1500;
+  }
   const st = yutState;
   const viewer =
     mode === 'online' ? onlineRole?.color || 0 : mode === 'ai' ? human : mode === 'pvp' ? yutState.turn : 0;
@@ -630,7 +705,7 @@ function renderYutBoard() {
     box.replaceChildren();
     const title = document.createElement('span');
     title.className = 'yut-side-name';
-    title.textContent = `${seatInfo('yut', seat).icon} ${name || seatInfo('yut', seat).name}${seat === viewer && mode !== 'pvp' ? ' (나)' : ''}`;
+    title.textContent = `${seatInfo('yut', seat).icon} ${name || seatInfo('yut', seat).name}${seat === viewer && mode !== 'pvp' && name !== '나' ? ' (나)' : ''}`;
     const wait = document.createElement('span');
     wait.className = 'yut-home';
     wait.innerHTML = `대기 ${`<i class="dot seat${seat}"></i>`.repeat(home) || '없음'}`;
@@ -660,30 +735,23 @@ function renderYutBoard() {
       break;
     }
   }
-  const sticks = yutPanel.querySelectorAll('.yut-sticks i');
   const lastThrow = log[lastThrowAt];
-  sticks.forEach((s, i) => {
-    s.className = lastThrow ? (lastThrow.s?.[i] ? 'flat' : 'round') : 'round';
-    if (i === 0) s.classList.add('marked');
-  });
-  yutPanel.querySelector('.yut-result').textContent = lastThrow ? `${yut.RESULT_NAMES[lastThrow.r]}!` : '';
-  if (lastThrowAt !== yutShownThrow && lastThrowAt >= 0) {
-    yutShownThrow = lastThrowAt;
-    const box = yutPanel.querySelector('.yut-throw');
-    box.classList.remove('thrown');
-    void box.offsetWidth;
-    box.classList.add('thrown');
-  }
+  const resultEl = yutPanel.querySelector('.yut-result');
+  resultEl.textContent = lastThrow ? `${yut.RESULT_NAMES[lastThrow.r]}!` : '';
+  const fresh = lastThrowAt !== yutShownThrow && lastThrowAt >= 0;
+  if (fresh) yutShownThrow = lastThrowAt;
+  setStickPose(lastThrow, lastThrowAt, fresh);
+  resultEl.classList.toggle('wait', yutAnimating());
 
   const throwBtn = yutPanel.querySelector('.yut-throw-btn');
   throwBtn.hidden = mode === 'replay' || (mode === 'online' && viewer === 0);
-  throwBtn.disabled = !info || !info.canThrow || onlineSubmitting;
+  throwBtn.disabled = !info || !info.canThrow || onlineSubmitting || yutAnimating();
   throwBtn.textContent = info && !info.mustThrow && info.canThrow ? '🎲 한 번 더 던지기' : '🎲 윷 던지기';
 
   // results waiting to be used
   const choices = yutPanel.querySelector('.yut-choices');
   choices.replaceChildren();
-  if (info && info.unused.length) {
+  if (info && info.unused.length && !yutAnimating()) {
     const label = document.createElement('span');
     label.className = 'yut-choices-label';
     label.textContent = info.canMove ? '쓸 결과:' : '모은 결과:';
@@ -811,8 +879,7 @@ function renderChessBoard() {
     if (piece) {
       const s = document.createElement('span');
       s.className = 'chess-piece ' + (piece[0] === 'w' ? 'white' : 'black');
-      // Same solid glyph for both sides; color comes from CSS so white pieces stay readable
-      s.textContent = gameRules().PIECE_SYMBOLS['b' + piece[1]];
+      s.innerHTML = chessPieceSVG(piece[0], piece[1]);
       b.append(s);
     }
     if (d % 8 === 0) {
@@ -1645,7 +1712,7 @@ function scheduleAI() {
       if (a.action === 'throw') localYutAppend({ k: 't', ...yut.throwSticks() });
       else if (a.action === 'pass') localYutAppend({ k: 'x', r: a.r });
       else localYutAppend({ k: 'm', r: a.r, p: a.p, cap: a.cap });
-    }, gameType === 'yut' ? 800 : 450);
+    }, gameType === 'yut' ? (moves.at(-1)?.k === 't' ? 1700 : 800) : 450);
     return;
   }
   timer = setTimeout(() => {
