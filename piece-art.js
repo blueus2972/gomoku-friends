@@ -5,21 +5,24 @@ const DEFS = `
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <linearGradient id="cpW" x1="0" x2="1">
-      <stop offset="0" stop-color="#c9ab7f"/><stop offset=".28" stop-color="#fffdf6"/>
-      <stop offset=".55" stop-color="#f4e6cc"/><stop offset="1" stop-color="#b8976a"/>
+      <stop offset="0" stop-color="#9db9d7"/><stop offset=".29" stop-color="#faffff"/>
+      <stop offset=".57" stop-color="#e7f4ff"/><stop offset="1" stop-color="#7f9ebe"/>
     </linearGradient>
     <linearGradient id="cpB" x1="0" x2="1">
-      <stop offset="0" stop-color="#1a110b"/><stop offset=".3" stop-color="#6e5646"/>
-      <stop offset=".55" stop-color="#3a2a1f"/><stop offset="1" stop-color="#0d0805"/>
+      <stop offset="0" stop-color="#1d2857"/><stop offset=".31" stop-color="#5266a4"/>
+      <stop offset=".57" stop-color="#313d76"/><stop offset="1" stop-color="#131d42"/>
     </linearGradient>
     <linearGradient id="cpShine" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
     </linearGradient>
-    <radialGradient id="jgFace" cx=".38" cy=".3" r=".8">
-      <stop offset="0" stop-color="#fffaf0"/><stop offset=".55" stop-color="#f3dcb2"/><stop offset="1" stop-color="#d7b07a"/>
+    <radialGradient id="jgCho" cx=".38" cy=".3" r=".8">
+      <stop offset="0" stop-color="#faffef"/><stop offset=".55" stop-color="#e5f6dc"/><stop offset="1" stop-color="#b5d2ac"/>
+    </radialGradient>
+    <radialGradient id="jgHan" cx=".38" cy=".3" r=".8">
+      <stop offset="0" stop-color="#fffdf0"/><stop offset=".55" stop-color="#ffebe2"/><stop offset="1" stop-color="#e6b9b1"/>
     </radialGradient>
     <linearGradient id="jgSide" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#b98a52"/><stop offset="1" stop-color="#7c5329"/>
+      <stop offset="0" stop-color="#85977b"/><stop offset="1" stop-color="#536851"/>
     </linearGradient>
   </defs>
 </svg>`;
@@ -78,7 +81,7 @@ export function chessPieceSVG(side, kind) {
   const key = side + kind;
   if (svgCache.has(key)) return svgCache.get(key);
   const fill = side === 'w' ? 'url(#cpW)' : 'url(#cpB)';
-  const stroke = side === 'w' ? '#5b3a1a' : '#050302';
+  const stroke = side === 'w' ? '#2b577e' : '#101833';
   const paths = [BASE, ...SHAPES[kind]]
     .map((d) => `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="1.1" stroke-linejoin="round"/>`)
     .join('');
@@ -89,7 +92,7 @@ export function chessPieceSVG(side, kind) {
     .join('');
   const extra =
     kind === 'N'
-      ? `<circle cx="21.4" cy="13.6" r="1.3" fill="${side === 'w' ? '#3b2412' : '#d9c2a6'}"/><path d="M27 11.5c2.4 2 3.6 5 3.6 9" fill="none" stroke="${side === 'w' ? '#8a6a45' : '#7a6150'}" stroke-width="1"/>`
+      ? `<circle cx="21.4" cy="13.6" r="1.3" fill="${side === 'w' ? '#23456a' : '#d7e5ff'}"/><path d="M27 11.5c2.4 2 3.6 5 3.6 9" fill="none" stroke="${side === 'w' ? '#89a7c7' : '#7385b6'}" stroke-width="1"/>`
       : kind === 'B'
       ? `<path d="M24.6 14.2l-4.2 5.2" stroke="${stroke}" stroke-width="1.2" stroke-linecap="round"/>`
       : '';
@@ -98,7 +101,7 @@ export function chessPieceSVG(side, kind) {
   return svg;
 }
 
-// Octagonal wooden janggi piece with thickness, engraved letter
+// Octagonal janggi piece with thickness and an engraved letter
 const OCT = (inset, dy = 0) => {
   const a = 4 + inset;
   const b = 29 + inset * 0.4;
@@ -112,11 +115,13 @@ const OCT = (inset, dy = 0) => {
     .join(' ');
 };
 export function janggiPieceSVG(side, label) {
-  const color = side === 'c' ? '#1f7a4d' : '#c0392b';
+  const cho = side === 'c';
+  const color = cho ? '#176044' : '#a92d45';
+  const face = cho ? 'jgCho' : 'jgHan';
   return `<svg class="janggi-svg" viewBox="0 0 100 100" aria-hidden="true">
     <polygon points="${OCT(0, 8)}" fill="url(#jgSide)"/>
-    <polygon points="${OCT(0)}" fill="url(#jgFace)" stroke="#a87b45" stroke-width="2"/>
-    <polygon points="${OCT(9)}" fill="none" stroke="${color}" stroke-width="3.2" opacity=".85"/>
+    <polygon points="${OCT(0)}" fill="url(#${face})" stroke="${color}" stroke-width="2"/>
+    <polygon points="${OCT(9)}" fill="none" stroke="${color}" stroke-width="3.2"/>
     <text x="50" y="${label.length > 1 ? 58 : 60}" text-anchor="middle" font-size="${label.length > 1 ? 34 : 44}" font-weight="900" fill="#fff" opacity=".8" dy="1.6">${label}</text>
     <text x="50" y="${label.length > 1 ? 58 : 60}" text-anchor="middle" font-size="${label.length > 1 ? 34 : 44}" font-weight="900" fill="${color}">${label}</text>
   </svg>`;

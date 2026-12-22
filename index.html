@@ -203,16 +203,30 @@
   </section>
 
   <!-- 대국 화면 -->
-  <section id="game" class="screen game" hidden>
+  <section id="game" class="screen game" data-board-game="omok" aria-labelledby="gameTitle" hidden>
+    <header class="game-header">
+      <div class="game-heading">
+        <span class="game-icon" aria-hidden="true">
+          <span class="mini-stones" data-mark="omok"></span>
+          <span data-mark="chess">♞</span>
+          <span class="mini-janggi" data-mark="janggi">楚</span>
+          <span class="mini-yut" data-mark="yut">×</span>
+        </span>
+        <div class="game-name">
+          <h2 id="gameTitle">오목</h2>
+          <div id="badge" class="badge"></div>
+        </div>
+      </div>
+      <button class="game-home" data-home>⌂ 처음으로</button>
+    </header>
     <div class="game-status">
-      <div id="badge" class="badge"></div>
       <div id="onlineBar" class="online-bar" hidden>
         <div id="onlinePlayers" class="online-players"></div>
       </div>
       <div id="turn" class="turn black">
         <div id="avatar" class="avatar" aria-hidden="true">●</div>
         <div aria-live="polite">
-          <h2 id="turnTitle">내 차례예요!</h2>
+          <h3 id="turnTitle">내 차례예요!</h3>
           <p id="turnText">검은 돌을 놓을 곳을 눌러요</p>
         </div>
       </div>
@@ -223,7 +237,7 @@
         <div id="chessBoard" class="chess-board" role="grid" aria-label="8 곱하기 8 체스판" hidden></div>
         <div id="janggiBoard" class="janggi-board" role="grid" aria-label="9 곱하기 10 장기판" hidden></div>
         <div id="yutArea" class="yut-area" hidden>
-          <div id="yutBoard" class="yut-board" aria-label="윷판"></div>
+          <div id="yutBoard" class="yut-board" role="group" aria-label="윷판"></div>
           <div id="yutPanel" class="yut-panel"></div>
         </div>
       </div>
@@ -250,8 +264,7 @@
       <div class="actions">
         <button id="undo" class="blue">↩ 무르기</button>
         <button id="restart" class="orange">↻ 다시 시작</button>
-        <button id="change" class="purple">☷ 난이도 바꾸기</button>
-        <button class="taupe" data-home>⌂ 처음으로</button>
+        <button id="change" class="purple">☷ 게임 설정</button>
       </div>
 
       <div id="score" class="score"></div>

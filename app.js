@@ -481,6 +481,16 @@ $('chessBoard').append(...chessCells);
   // stretch with the grid so every line passes through the middle of a cell
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
+  for (const top of [0, 7]) {
+    const palace = document.createElementNS(NS, 'rect');
+    palace.setAttribute('x', '3.22');
+    palace.setAttribute('y', top + 0.22);
+    palace.setAttribute('width', '2.56');
+    palace.setAttribute('height', '2.56');
+    palace.setAttribute('rx', '0.26');
+    palace.setAttribute('class', `janggi-palace ${top === 0 ? 'palace-top' : 'palace-bottom'}`);
+    svg.append(palace);
+  }
   const line = (x1, y1, x2, y2) => {
     const l = document.createElementNS(NS, 'line');
     Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v + 0.5));
@@ -513,7 +523,7 @@ function renderJanggiBoard() {
   }
   const checkSq = janggi.isInCheck(st) ? janggi.findKing(st.board, st.turn) : -1;
   const last = st.lastMove;
-  // The flipped board is drawn upside down, so the SVG lines (symmetric) need no change
+  $('janggiBoard').classList.toggle('flipped', pieceFlip);
 
   janggiCells.forEach((b, d) => {
     const sq = pieceFlip ? 89 - d : d;
@@ -543,7 +553,7 @@ function renderJanggiBoard() {
 let yutState = yut.replay([]);
 let yutSelected = null; // result chosen to move with
 let yutShownThrow = -1; // index of the last throw already animated
-const YUT_PAD = 9;
+const YUT_PAD = 13;
 const yutPct = (v) => `${((v + YUT_PAD) / (100 + YUT_PAD * 2)) * 100}%`;
 {
   const NS = 'http://www.w3.org/2000/svg';
@@ -558,14 +568,18 @@ const yutPct = (v) => `${((v + YUT_PAD) / (100 + YUT_PAD * 2)) * 100}%`;
     return e;
   };
   el('rect', { x: 0, y: 0, width: 100, height: 100, class: 'yut-edge' });
-  el('line', { x1: 100, y1: 0, x2: 0, y2: 100 });
-  el('line', { x1: 0, y1: 0, x2: 100, y2: 100 });
+  el('line', { x1: 100, y1: 0, x2: 0, y2: 100, class: 'yut-shortcut' });
+  el('line', { x1: 0, y1: 0, x2: 100, y2: 100, class: 'yut-shortcut' });
+  el('path', { d: 'M97 90l3-4 3 4z', class: 'yut-direction' });
   for (const [s, [x, y]] of Object.entries(yut.STATION_XY)) {
-    el('circle', { cx: x, cy: y, r: yut.BIG_STATIONS.includes(Number(s)) ? 5.2 : 3.4, class: 'yut-spot' });
+    const station = Number(s);
+    const major = yut.BIG_STATIONS.includes(station);
+    const type = station === 0 ? 'start' : major ? 'landmark' : station >= 20 ? 'inner' : 'outer';
+    el('circle', { cx: x, cy: y, r: major ? 5.4 : 3.4, class: `yut-spot ${type}` });
   }
   const start = yut.STATION_XY[0];
-  const label = el('text', { x: start[0] + 8, y: start[1] + 8, class: 'yut-start-label' });
-  label.textContent = '출발·도착';
+  const label = el('text', { x: start[0] + 4, y: start[1] + 11, class: 'yut-start-label' });
+  label.textContent = '출발 · 도착';
   $('yutBoard').append(svg);
 }
 const yutPreview = document.createElement('div');
@@ -579,7 +593,7 @@ yutPanel.innerHTML = `
   <div class="yut-throw">
     <div class="yut-sticks" aria-hidden="true">${[0, 1, 2, 3].map((i) => yutStickHTML(i === 0)).join('')}</div>
     <b class="yut-result" aria-live="polite"></b>
-    <button class="yut-throw-btn green" type="button">🎲 윷 던지기</button>
+    <button class="yut-throw-btn gold" type="button">🎲 윷 던지기</button>
   </div>
   <div class="yut-choices" role="group" aria-label="쓸 결과 고르기"></div>
   <div class="yut-side" data-seat="1"></div>`;
@@ -607,8 +621,8 @@ function showYutPreview(seat, p) {
   yutPreview.hidden = false;
   if (dest.done) {
     const [x, y] = yut.STATION_XY[0];
-    yutPreview.style.left = yutPct(x + 7);
-    yutPreview.style.top = yutPct(y + 7);
+    yutPreview.style.left = yutPct(x - 9);
+    yutPreview.style.top = yutPct(y - 9);
     yutPreview.textContent = '도착!';
   } else {
     const [x, y] = yut.STATION_XY[yut.PATHS[dest.path][dest.idx === 0 && dest.path === 'A' ? 20 : dest.idx]];
@@ -702,6 +716,7 @@ function renderYutBoard() {
       b.classList.toggle('can-move', pick !== undefined);
       b.setAttribute('aria-label', `${seatInfo('yut', seat).name} ${group.length}개`);
       b.setAttribute('aria-disabled', String(pick === undefined));
+      b.tabIndex = pick === undefined ? -1 : 0;
       if (pick !== undefined) {
         b.onclick = () => yutMoveNow(pick);
         b.onmouseenter = b.onfocus = () => showYutPreview(seat, pick);
@@ -1064,6 +1079,8 @@ const BOARD_TEXT = {
 function render() {
   const isOnline = mode === 'online';
   const isReplay = mode === 'replay';
+  $('game').dataset.boardGame = gameType;
+  $('gameTitle').textContent = getGame(gameType).label;
 
   $('onlineBar').hidden = !isOnline;
   $('replayControls').hidden = !isReplay;
@@ -1148,9 +1165,7 @@ function render() {
 
   // Local AI / PvP sidebar
   $('onlineNotice').hidden = true;
-  const gLabel = getGame(gameType).label;
-  $('badge').textContent =
-    mode === 'ai' ? `🤖 컴퓨터와 ${gLabel} · ${AI_NAMES[level]}` : `👫 짝과 ${gLabel} · 함께 한판`;
+  $('badge').textContent = mode === 'ai' ? `🤖 컴퓨터 대결 · ${AI_NAMES[level]}` : '👫 짝과 대결';
 
   const seatNow = localTurnSeat();
   const seatName = seatInfo(gameType, seatNow).name;
@@ -1208,7 +1223,7 @@ function renderOnlineSidebar() {
   $('badge').textContent =
     myColor === 0
       ? `👀 관전 중 · ${room.black_name || '흑'} vs ${room.white_name || '백'}`
-      : `🌐 ${getGame(gameType).label} 대국 · ${onlineSettings.arena_title || '우리 반 오목 대국장'}`;
+      : `🌐 ${onlineSettings.arena_title || '우리 반 오목 대국장'}`;
 
   const seat1 = seatInfo(gameType, 1);
   const seat2 = seatInfo(gameType, 2);
@@ -1875,7 +1890,7 @@ const RULES_HTML = {
       <li>온라인 대결에서는 <b>서버가 윷을 던져요</b>. 컴퓨터나 짝과 할 때는 이 기기에서 던져요.</li>
       <li>결과: <b>도</b> 1칸, <b>개</b> 2칸, <b>걸</b> 3칸, <b>윷</b> 4칸, <b>모</b> 5칸, <b>빽도</b> 1칸 뒤로 (표시가 있는 윷가락 하나만 뒤집히면 빽도)</li>
       <li><b>윷·모</b>가 나오거나 <b>상대 말을 잡으면</b> 한 번 더 던져요.</li>
-      <li>먼저 다 던진 뒤, 모은 결과를 원하는 순서로 원하는 말에 써요. 결과를 고르면 움직일 수 있는 말이 반짝여요.</li>
+      <li>먼저 다 던진 뒤, 모은 결과를 원하는 순서로 원하는 말에 써요. 결과를 고르면 움직일 수 있는 말에 테두리가 생겨요.</li>
       <li>모서리나 가운데에 <b>멈추면 지름길</b>로 가요. 지나가기만 하면 그대로 바깥 길로 가요.</li>
       <li>내 말끼리 같은 자리에 서면 <b>업혀서</b> 함께 움직여요. 상대 말이 있는 자리에 서면 업힌 말까지 <b>모두 잡아서</b> 처음으로 돌려보내요.</li>
       <li>말이 <b>출발점을 지나야</b> 들어가요. 출발점에 딱 멈추면 한 번 더 가야 해요. 판에 말이 없을 때 나온 빽도는 그냥 넘어가요.</li>
