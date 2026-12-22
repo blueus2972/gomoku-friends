@@ -302,7 +302,6 @@ body:has(.game:not([hidden])) .sound{
   background:linear-gradient(140deg,#ffffff26,transparent 46%),linear-gradient(140deg,var(--rim-top),var(--rim-bottom));
   box-shadow:0 6px 0 var(--rim-shadow),0 15px 28px #100a2b80,inset 0 2px 0 #ffffff45;
 }
-.game[data-board-game="yut"] .boardrim{container-type:inline-size}
 .game :focus-visible,body:has(.game:not([hidden])) .sound:focus-visible{outline-color:#ffda6a}
 #board{
   position:relative;display:grid;grid-template-columns:repeat(15,minmax(0,1fr));aspect-ratio:1;isolation:isolate;
@@ -333,10 +332,8 @@ body:has(.game:not([hidden])) .sound{
 .chess-cell .coord.rank{top:2px;left:3px}
 .chess-cell .coord.file{bottom:1px;right:4px}
 .rank-games{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-#janggiBoard[hidden],#yutArea[hidden]{display:none}
-.yut-area{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;justify-items:center;gap:14px}
 .yut-board{
-  position:relative;width:min(100%,460px);aspect-ratio:1;
+  position:relative;width:100%;aspect-ratio:1;
   background:radial-gradient(ellipse at center,#e3f8db 10%,#fff6d9 65%);
   border-radius:18px;border:2px solid #a9703e;box-shadow:inset 0 0 0 4px #ffdf87;
 }
@@ -359,9 +356,9 @@ body:has(.game:not([hidden])) .sound{
 .yut-token[aria-disabled=true]{cursor:default}
 .yut-preview{position:absolute;transform:translate(-50%,-50%);width:11%;aspect-ratio:1;border-radius:50%;border:3px dashed #563084;background:#ba93f440;z-index:1;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#392364;white-space:nowrap}
 .yut-preview[hidden]{display:none}
-.yut-panel{width:min(100%,460px);display:flex;flex-direction:column;gap:8px;color:#502f21}
+.yut-panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;color:#502f21}
 .yut-side{
-  display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;background:#e8f5ff;
+  display:flex;flex-wrap:wrap;align-items:center;align-content:start;gap:5px 10px;background:#e8f5ff;
   border:1px solid #abcde8;border-left:5px solid #3379c2;border-radius:13px;padding:9px;font-size:13px;min-width:0;
 }
 .yut-side[data-seat="2"]{background:#ffede7;border-color:#efb4aa;border-left-color:#c44b57}
@@ -370,13 +367,13 @@ body:has(.game:not([hidden])) .sound{
 .dot.seat1{background:#2f7fd8}
 .dot.seat2{background:#d9453b}
 .yut-done{color:#2f6e4b;font-weight:800}
-.yut-new{padding:7px 10px!important;min-height:38px;font-size:13px}
+.yut-new{max-width:100%;padding:7px 8px!important;min-height:38px;font-size:13px}
 .yut-throw{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;justify-items:center;
+  display:grid;grid-column:1 / -1;grid-template-columns:auto minmax(0,1fr);align-items:center;justify-items:center;
   gap:6px;padding:9px 11px 13px;border-radius:16px;
   background:radial-gradient(ellipse at 50% 25%,#fff8e5,#fde6b4);border:1px solid #b77b46;
 }
-.yut-sticks{display:flex;gap:9px;height:84px;align-items:center;padding:0 4px;perspective:520px;filter:drop-shadow(0 4px 3px #0005)}
+.yut-sticks{display:flex;grid-row:1 / span 2;gap:9px;height:78px;align-items:center;padding:0 4px;perspective:520px;filter:drop-shadow(0 4px 3px #0005)}
 .yut-stick{position:relative;display:block;width:19px;height:70px;transform-style:preserve-3d}
 .yut-stick .face{position:absolute;inset:0;border-radius:9px/16px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;justify-content:space-evenly;align-items:center}
 .yut-stick .face.flat{background:linear-gradient(90deg,#e6c995,#fcefd2 45%,#dfbd88);box-shadow:inset 0 0 0 2px #b07438,inset 0 0 6px #b0743855}
@@ -386,9 +383,9 @@ body:has(.game:not([hidden])) .sound{
 .yut-result:empty,.yut-result.wait{visibility:hidden}
 .yut-throw.thrown .yut-result{animation:yutPop .6s ease-out}
 @keyframes yutPop{0%{transform:scale(.3);opacity:0}70%{transform:scale(1.25)}100%{transform:scale(1);opacity:1}}
-.yut-result{font-size:22px;min-width:58px;text-align:center;color:#643806;background:#fff8df;padding:7px 6px;border-radius:14px;border:1px solid #d7a755}
-.yut-throw-btn{grid-column:1 / -1;width:100%;min-height:44px;padding:8px!important;border-radius:12px!important}
-.yut-choices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;background:#fff4d9;border-radius:12px;padding:8px}
+.yut-result{grid-column:2;grid-row:1;font-size:20px;min-width:54px;text-align:center;color:#643806;background:#fff8df;padding:2px 6px;border-radius:12px;border:1px solid #d7a755}
+.yut-throw-btn{grid-column:2;grid-row:2;width:100%;min-height:44px;padding:6px!important;border-radius:12px!important}
+.yut-choices{display:flex;grid-column:1 / -1;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;background:#fff4d9;border-radius:12px;padding:8px}
 .yut-choices:empty{display:none}
 .yut-choices-label{font-weight:800;font-size:14px}
 .yut-chip{padding:6px 14px!important;border-radius:999px!important;background:#fff;border:2px solid #d8b98b;font-weight:900;color:#5b3a1a;box-shadow:none!important}
@@ -472,16 +469,23 @@ body:has(.game:not([hidden])) .sound{
 .gametips label{display:inline-flex;align-items:center;gap:6px;min-height:30px}
 .gametips input{accent-color:#a878ff;width:16px;height:16px}
 
-@container(min-width:520px){
-  .yut-area{grid-template-columns:minmax(0,1fr) minmax(170px,36%)}
-}
 @media(min-width:841px){
-  .game:not([data-board-game="yut"]) .boardwrap{
+  .game .boardwrap{
     width:min(100%,max(400px,calc(100svh - 142px)));justify-self:center;
   }
   .game[data-board-game="janggi"] .boardwrap{
     width:min(100%,600px,max(360px,calc((100svh - 142px) * .9)));
   }
+  .game[data-board-game="yut"] .boardwrap{
+    width:min(100%,max(420px,calc(100svh - 105px)));
+  }
+}
+@media(min-width:841px) and (max-height:720px){
+  .game[data-board-game="yut"]{padding-top:12px;row-gap:10px}
+  .game[data-board-game="yut"] .game-header{min-height:52px}
+  .game[data-board-game="yut"] .boardrim{padding:12px}
+  .game[data-board-game="yut"] .boardcaption{margin-top:11px}
+  body:has(.game[data-board-game="yut"]:not([hidden])) .sound{top:15px}
 }
 
 /* History & Leaderboard */

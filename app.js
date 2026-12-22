@@ -589,14 +589,14 @@ $('yutBoard').append(yutPreview);
 
 const yutPanel = $('yutPanel');
 yutPanel.innerHTML = `
-  <div class="yut-side" data-seat="2"></div>
   <div class="yut-throw">
     <div class="yut-sticks" aria-hidden="true">${[0, 1, 2, 3].map((i) => yutStickHTML(i === 0)).join('')}</div>
     <b class="yut-result" aria-live="polite"></b>
     <button class="yut-throw-btn gold" type="button">🎲 윷 던지기</button>
   </div>
   <div class="yut-choices" role="group" aria-label="쓸 결과 고르기"></div>
-  <div class="yut-side" data-seat="1"></div>`;
+  <div class="yut-side" data-seat="1"></div>
+  <div class="yut-side" data-seat="2"></div>`;
 yutPanel.querySelector('.yut-throw-btn').onclick = () => yutThrowNow();
 
 function myYutTurn() {
@@ -1089,7 +1089,8 @@ function render() {
   $('board').hidden = isChess;
   $('chessBoard').hidden = gameType !== 'chess';
   $('janggiBoard').hidden = gameType !== 'janggi';
-  $('yutArea').hidden = gameType !== 'yut';
+  $('yutBoard').hidden = gameType !== 'yut';
+  yutPanel.hidden = gameType !== 'yut';
   $('showForbidden').closest('label').hidden = isChess;
   $('hintText').innerHTML = BOARD_TEXT[gameType]?.hint || BOARD_TEXT.omok.hint;
   $('boardCaption').textContent = BOARD_TEXT[gameType]?.caption || BOARD_TEXT.omok.caption;
