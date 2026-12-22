@@ -5,6 +5,7 @@ const ASSETS = [
   'style.css',
   'app.js',
   'engine.js',
+  'games.js',
   'config.js',
   'online-helpers.js',
   'online.js',

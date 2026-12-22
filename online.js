@@ -24,28 +24,69 @@ function randomId() {
   return 'p-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-export function getPlayerProfile() {
+function randomSecret() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The device secret proves to the server that this device owns its player id.
+// It never leaves this device except inside server function calls.
+let cachedSecret = null;
+
+function readStoredProfile() {
   try {
     const raw = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
-    if (raw && typeof raw.id === 'string' && raw.id.length >= 8) {
-      return { id: raw.id, name: sanitizeNickname(raw.name || '') };
-    }
+    if (raw && typeof raw.id === 'string' && raw.id.length >= 8) return raw;
   } catch {}
-  const freshProfile = { id: randomId(), name: '' };
+  return null;
+}
+
+function writeStoredProfile(stored) {
   try {
-    localStorage.setItem(PROFILE_KEY, JSON.stringify(freshProfile));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(stored));
   } catch {}
-  return freshProfile;
+}
+
+export function getPlayerProfile() {
+  let stored = readStoredProfile();
+  if (!stored) {
+    stored = { id: randomId(), name: '', secret: cachedSecret || randomSecret() };
+    writeStoredProfile(stored);
+  } else if (typeof stored.secret !== 'string' || stored.secret.length < 24) {
+    stored = { ...stored, secret: cachedSecret || randomSecret() };
+    writeStoredProfile(stored);
+  }
+  cachedSecret = stored.secret;
+  return { id: stored.id, name: sanitizeNickname(stored.name || '') };
+}
+
+function getPlayerSecret() {
+  if (!cachedSecret) getPlayerProfile();
+  return cachedSecret;
 }
 
 export function savePlayerNickname(name) {
   const profile = getPlayerProfile();
   const clean = sanitizeNickname(name);
-  const next = { id: profile.id, name: clean };
-  try {
-    localStorage.setItem(PROFILE_KEY, JSON.stringify(next));
-  } catch {}
-  return next;
+  writeStoredProfile({ id: profile.id, name: clean, secret: getPlayerSecret() });
+  return { id: profile.id, name: clean };
+}
+
+async function callRoomAction(room, action, payload = {}) {
+  const profile = getPlayerProfile();
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('game_room_action', {
+    p_room_code: room.room_code,
+    p_player_id: profile.id,
+    p_secret: getPlayerSecret(),
+    p_action: action,
+    p_payload: { round_no: room.round_no, ...payload },
+  });
+  if (error) throw error;
+  if (!data?.ok) throw new Error(data?.error || '대국 처리에 실패했어요.');
+  if (data.applied && data.room) await broadcastRoom(data.room);
+  return { applied: Boolean(data.applied), room: data.room || room };
 }
 
 export function getTeacherToken() {
@@ -378,7 +419,7 @@ export async function fetchPendingInvites(playerId) {
   return data || [];
 }
 
-export async function sendMatchInvite({ fromId, fromName, toId, toName }) {
+export async function sendMatchInvite({ fromId, fromName, toId, toName, gameType = 'omok' }) {
   const cleanFrom = sanitizeNickname(fromName);
   const cleanTo = sanitizeNickname(toName);
   if (!cleanFrom) throw new Error('먼저 내 이름을 입력하고 저장해 주세요.');
@@ -386,70 +427,49 @@ export async function sendMatchInvite({ fromId, fromName, toId, toName }) {
   if (fromId === toId) throw new Error('자기 자신에게는 신청할 수 없어요.');
 
   const sb = await getSupabase();
+  const { data, error } = await sb.rpc('game_send_invite', {
+    p_from_id: fromId,
+    p_secret: getPlayerSecret(),
+    p_from_name: cleanFrom,
+    p_to_id: toId,
+    p_to_name: cleanTo,
+    p_game_type: gameType,
+  });
+  if (error) throw error;
+  if (!data?.ok || !data.invite) throw new Error(data?.error || '대국 신청에 실패했어요.');
 
-  // Cancel any existing pending outgoing invite from this player
-  await sb
-    .from('gomoku_invites')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('from_player_id', fromId)
-    .eq('status', 'pending');
+  await broadcastInvite({ type: 'created', invite: data.invite });
+  return data.invite;
+}
 
-  const { data, error } = await sb
-    .from('gomoku_invites')
-    .insert({
-      from_player_id: fromId,
-      from_name: cleanFrom,
-      to_player_id: toId,
-      to_name: cleanTo,
-      status: 'pending',
-    })
-    .select()
-    .single();
-
-  if (error) {
-    if (error.code === '42501') {
-      throw new Error('지금은 선생님이 온라인 대국장을 닫아두었어요.');
-    }
-    throw error;
-  }
-
-  await broadcastInvite({ type: 'created', invite: data });
-  return data;
+async function respondInvite(inviteId, response) {
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc('game_respond_invite', {
+    p_invite_id: inviteId,
+    p_player_id: getPlayerProfile().id,
+    p_secret: getPlayerSecret(),
+    p_response: response,
+  });
+  if (error) throw error;
+  if (!data?.ok) throw new Error(data?.error || '대국 신청을 처리하지 못했어요.');
+  if (data.invite) await broadcastInvite({ type: 'updated', invite: data.invite });
+  return data.invite || null;
 }
 
 export async function cancelMatchInvite(inviteId) {
-  const sb = await getSupabase();
-  const { data, error } = await sb
-    .from('gomoku_invites')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('id', inviteId)
-    .eq('status', 'pending')
-    .select()
-    .maybeSingle();
-  if (error) throw error;
-  if (data) await broadcastInvite({ type: 'updated', invite: data });
-  return data;
+  return respondInvite(inviteId, 'cancel');
 }
 
 export async function declineMatchInvite(inviteId) {
-  const sb = await getSupabase();
-  const { data, error } = await sb
-    .from('gomoku_invites')
-    .update({ status: 'declined', updated_at: new Date().toISOString() })
-    .eq('id', inviteId)
-    .eq('status', 'pending')
-    .select()
-    .maybeSingle();
-  if (error) throw error;
-  if (data) await broadcastInvite({ type: 'updated', invite: data });
-  return data;
+  return respondInvite(inviteId, 'decline');
 }
 
 export async function acceptMatchInvite({ inviteId, accepterId, accepterName }) {
   const sb = await getSupabase();
-  const { data, error } = await sb.rpc('gomoku_accept_invite', {
+  const { data, error } = await sb.rpc('game_accept_invite', {
     p_invite_id: inviteId,
     p_accepter_id: accepterId,
+    p_secret: getPlayerSecret(),
     p_accepter_name: sanitizeNickname(accepterName) || '오목친구',
   });
   if (error) throw error;
@@ -466,7 +486,7 @@ export async function listActiveRooms() {
   const { data, error } = await sb
     .from('gomoku_rooms')
     .select(
-      'id,room_code,title,status,black_player_id,black_name,white_player_id,white_name,move_count,round_no,updated_at'
+      'id,room_code,title,game_type,status,black_player_id,black_name,white_player_id,white_name,move_count,round_no,updated_at'
     )
     .eq('status', 'playing')
     .gte('updated_at', since)
@@ -591,188 +611,55 @@ export async function unsubscribeRoom() {
   } catch {}
 }
 
-export async function submitOnlineMove({ room, color, nextMoves, nextTurn, winning, isDraw }) {
-  const sb = await getSupabase();
-  const isWin = winning && winning.length > 0;
-  const isOver = isWin || isDraw;
-
-  const patch = {
-    moves: nextMoves,
-    move_count: nextMoves.length,
-    turn: isOver ? color : nextTurn,
-    status: isOver ? 'finished' : 'playing',
-    winner: isWin ? color : isDraw ? 0 : null,
-    finish_reason: isWin ? 'five' : isDraw ? 'draw' : null,
+// All in-match changes go through the server function game_room_action, which checks that
+// this device really is a player of the room, that it is its turn, and that the board is current.
+export async function submitOnlineMove({ room, color, nextMoves, winning, isDraw }) {
+  const isWin = Boolean(winning && winning.length > 0);
+  const move = nextMoves[nextMoves.length - 1];
+  const res = await callRoomAction(room, 'move', {
+    expected_move_count: room.move_count,
+    move: { ...move, c: color },
+    result: isWin ? 'win' : isDraw ? 'draw' : null,
     winning_line: isWin ? winning : [],
-    undo_request_by: null,
-    black_wins: (room.black_wins || 0) + (isWin && color === 1 ? 1 : 0),
-    white_wins: (room.white_wins || 0) + (isWin && color === 2 ? 1 : 0),
-    updated_at: new Date().toISOString(),
-  };
-
-  const { data, error } = await sb
-    .from('gomoku_rooms')
-    .update(patch)
-    .eq('id', room.id)
-    .eq('status', 'playing')
-    .eq('round_no', room.round_no)
-    .eq('move_count', room.move_count)
-    .eq('turn', color)
-    .select()
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!data) {
+  });
+  if (!res.applied) {
     const latest = await fetchRoomByCode(room.room_code);
-    return { applied: false, room: latest || room };
+    return { applied: false, room: latest || res.room };
   }
-
-  await broadcastRoom(data);
-  if (isOver) await saveOnlineRoomMatch(data);
-  return { applied: true, room: data };
+  return res;
 }
 
 export async function resignOnlineRoom({ room, playerId }) {
   const { color } = getPlayerRole(room, playerId);
   if (color !== 1 && color !== 2) return null;
   if (room.status !== 'playing') return room;
-  const sb = await getSupabase();
-  const winner = 3 - color;
-  const patch = {
-    status: 'finished',
-    winner,
-    finish_reason: 'resign',
-    winning_line: [],
-    undo_request_by: null,
-    black_wins: (room.black_wins || 0) + (winner === 1 ? 1 : 0),
-    white_wins: (room.white_wins || 0) + (winner === 2 ? 1 : 0),
-    updated_at: new Date().toISOString(),
-  };
-
-  const { data, error } = await sb
-    .from('gomoku_rooms')
-    .update(patch)
-    .eq('id', room.id)
-    .eq('status', 'playing')
-    .eq('round_no', room.round_no)
-    .select()
-    .maybeSingle();
-  if (error) throw error;
-  if (data) {
-    await broadcastRoom(data);
-    await saveOnlineRoomMatch(data);
-  }
-  return data || room;
+  const res = await callRoomAction(room, 'resign');
+  return res.room;
 }
 
 // When either player clicks "나가기" after a finished match (or resigns & exits),
 // close the room so BOTH players immediately return to the lobby in waiting state!
-export async function exitOnlineRoom({ room, playerId, playerName }) {
+export async function exitOnlineRoom({ room, playerId }) {
   if (!room) return null;
   const { color } = getPlayerRole(room, playerId);
   if (color !== 1 && color !== 2) return room; // Spectators exit only themselves
-
-  const sb = await getSupabase();
-  const cleanName = sanitizeNickname(playerName) || (color === 1 ? room.black_name : room.white_name) || '상대방';
-
-  // If still playing, record resign first
-  if (room.status === 'playing') {
-    const winner = 3 - color;
-    const patch = {
-      status: 'abandoned',
-      winner,
-      finish_reason: 'resign',
-      winning_line: [],
-      undo_request_by: null,
-      closed_by_name: cleanName,
-      black_wins: (room.black_wins || 0) + (winner === 1 ? 1 : 0),
-      white_wins: (room.white_wins || 0) + (winner === 2 ? 1 : 0),
-      updated_at: new Date().toISOString(),
-    };
-    const { data, error } = await sb
-      .from('gomoku_rooms')
-      .update(patch)
-      .eq('id', room.id)
-      .eq('status', 'playing')
-      .select()
-      .maybeSingle();
-    if (!error && data) {
-      await saveOnlineRoomMatch({ ...data, status: 'finished' });
-      await broadcastRoom(data);
-      return data;
-    }
-    return room;
-  }
-
-  // If already finished, mark abandoned so the other player also exits to lobby immediately
-  if (room.status === 'finished') {
-    await saveOnlineRoomMatch(room);
-    const { data, error } = await sb
-      .from('gomoku_rooms')
-      .update({
-        status: 'abandoned',
-        closed_by_name: cleanName,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', room.id)
-      .eq('status', 'finished')
-      .select()
-      .maybeSingle();
-    if (!error && data) {
-      await broadcastRoom(data);
-      return data;
-    }
-  }
-  return room;
+  if (room.status !== 'playing' && room.status !== 'finished') return room;
+  const res = await callRoomAction(room, 'exit');
+  return res.room;
 }
 
 export async function requestOnlineUndo({ room, playerId }) {
   const { color } = getPlayerRole(room, playerId);
   if ((color !== 1 && color !== 2) || room.status !== 'playing' || !room.move_count) return room;
-  const sb = await getSupabase();
-  const { data, error } = await sb
-    .from('gomoku_rooms')
-    .update({ undo_request_by: playerId, updated_at: new Date().toISOString() })
-    .eq('id', room.id)
-    .eq('status', 'playing')
-    .eq('round_no', room.round_no)
-    .select()
-    .maybeSingle();
-  if (error) throw error;
-  if (data) await broadcastRoom(data);
-  return data || room;
+  const res = await callRoomAction(room, 'undo_request');
+  return res.room;
 }
 
 export async function respondOnlineUndo({ room, playerId, accept }) {
   const { color } = getPlayerRole(room, playerId);
   if ((color !== 1 && color !== 2) || room.status !== 'playing') return room;
-  const sb = await getSupabase();
-  const latest = (await fetchRoomByCode(room.room_code)) || room;
-  if (!latest.undo_request_by || latest.undo_request_by === playerId) return latest;
-
-  let patch = { undo_request_by: null, updated_at: new Date().toISOString() };
-  if (accept && Array.isArray(latest.moves) && latest.moves.length > 0) {
-    const trimmed = latest.moves.slice(0, -1);
-    const popped = latest.moves[latest.moves.length - 1];
-    patch = {
-      ...patch,
-      moves: trimmed,
-      move_count: trimmed.length,
-      turn: popped.c === 1 || popped.c === 2 ? popped.c : trimmed.length % 2 === 0 ? 1 : 2,
-    };
-  }
-
-  const { data, error } = await sb
-    .from('gomoku_rooms')
-    .update(patch)
-    .eq('id', latest.id)
-    .eq('status', 'playing')
-    .eq('round_no', latest.round_no)
-    .select()
-    .maybeSingle();
-  if (error) throw error;
-  if (data) await broadcastRoom(data);
-  return data || latest;
+  const res = await callRoomAction(room, 'undo_respond', { accept: Boolean(accept) });
+  return res.room;
 }
 
 // ===== Match Records (Supabase) =====
@@ -812,22 +699,10 @@ export async function saveMatchRecord(record) {
   }
 }
 
-export async function saveOnlineRoomMatch(room) {
-  if (!room || (room.status !== 'finished' && room.winner == null)) return { saved: false };
-  return saveMatchRecord({
-    mode: 'online',
-    room_code: room.room_code,
-    round_no: room.round_no || 1,
-    black_name: room.black_name || '검은 돌',
-    white_name: room.white_name || '흰 돌',
-    black_player_id: room.black_player_id,
-    white_player_id: room.white_player_id,
-    winner: room.winner ?? 0,
-    reason: room.finish_reason || (room.winner === 0 ? 'draw' : 'five'),
-    move_count: room.move_count ?? (room.moves?.length || 0),
-    moves: room.moves || [],
-    winning_line: room.winning_line || [],
-  });
+// Online match records are now written by the server (game_room_action) when a game ends,
+// so a student device can no longer insert fake online results.
+export async function saveOnlineRoomMatch() {
+  return { saved: true, byServer: true };
 }
 
 export async function fetchMatchHistory({ mode = 'all', limit = 40 } = {}) {

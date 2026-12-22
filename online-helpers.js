@@ -161,6 +161,7 @@ export function groupRosterByMatch(roster = [], activeRooms = []) {
       match = {
         key,
         room_code: p.room_code || null,
+        game_type: room?.game_type || 'omok',
         black_player_id: room?.black_player_id || null,
         black_name: room?.black_name || null,
         white_player_id: room?.white_player_id || null,

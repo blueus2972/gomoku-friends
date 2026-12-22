@@ -8,6 +8,7 @@ import {
   filterVisibleRoster,
   groupRosterByMatch,
 } from './online-helpers.js';
+import { gameBadge } from './games.js';
 import {
   getPlayerProfile,
   savePlayerNickname,
@@ -1069,8 +1070,20 @@ async function submitTeacherChangePin() {
   }
 }
 
-async function handleToggleOnlineEnabled() {
+async function handleToggleOnlineEnabled({ confirmed = false } = {}) {
   const nextVal = !onlineSettings.online_enabled;
+  // Closing the arena ends every match at once, so it always asks first (one tap cannot close it)
+  if (!nextVal && !confirmed) {
+    dialog(
+      '대국장을 닫을까요?',
+      '<p>진행 중인 <b>모든 대국이 종료</b>되고, 학생 화면이 잠금 상태가 돼요.</p>',
+      [
+        ['취소', () => {}],
+        ['대국장 닫기', () => handleToggleOnlineEnabled({ confirmed: true })],
+      ]
+    );
+    return;
+  }
   const titleVal = $('arenaTitleInput')?.value?.trim() || onlineSettings.arena_title || '우리 반 오목 대국장';
   const btn = $('toggleOnlineBtn');
   btn.disabled = true;
@@ -1724,7 +1737,9 @@ function buildMatchCard(m) {
   stateEl.textContent = '🔥 대국 중';
   const movesEl = document.createElement('span');
   movesEl.className = 'match-moves';
-  movesEl.textContent = m.move_count != null ? `${m.move_count}수째` : '';
+  movesEl.textContent = [gameBadge(m.game_type), m.move_count != null ? `${m.move_count}수째` : '']
+    .filter(Boolean)
+    .join(' · ');
   top.append(stateEl, movesEl);
 
   const label = (id, name, fallback) => {
@@ -2170,7 +2185,7 @@ $('teacherLogoutBtn').onclick = async () => {
   await syncPresenceState();
 };
 $('teacherChangePinBtn').onclick = openTeacherChangePinDialog;
-$('toggleOnlineBtn').onclick = handleToggleOnlineEnabled;
+$('toggleOnlineBtn').onclick = () => handleToggleOnlineEnabled();
 $('toggleTeacherVisibleBtn').onclick = handleToggleTeacherVisible;
 $('teacherCloseAllBtn').onclick = handleTeacherCloseAllRooms;
 
@@ -2261,11 +2276,15 @@ document.querySelectorAll('[data-home]').forEach((b) => {
             [
               '기권하고 나가기',
               async () => {
-                await exitOnlineRoom({
-                  room: onlineRoom,
-                  playerId: profile.id,
-                  playerName: profile.name,
-                });
+                try {
+                  await exitOnlineRoom({
+                    room: onlineRoom,
+                    playerId: profile.id,
+                    playerName: profile.name,
+                  });
+                } catch (err) {
+                  console.error(err);
+                }
                 await cleanupRoomLocalState();
                 show('home');
               },
@@ -2275,11 +2294,15 @@ document.querySelectorAll('[data-home]').forEach((b) => {
         return;
       }
       if (onlineRole.color > 0 && onlineRoom.status === 'finished') {
-        await exitOnlineRoom({
-          room: onlineRoom,
-          playerId: profile.id,
-          playerName: profile.name,
-        });
+        try {
+          await exitOnlineRoom({
+            room: onlineRoom,
+            playerId: profile.id,
+            playerName: profile.name,
+          });
+        } catch (err) {
+          console.error(err);
+        }
       }
       await cleanupRoomLocalState();
     }
